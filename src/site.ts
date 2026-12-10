@@ -9,9 +9,7 @@ export type Company = Nullable<{
   address: string;
   taxOffice: string;
   taxNumber: string;
-  mersis: string;
   email: string;
-  kep: string;
   phone: string;
 }>;
 
@@ -38,16 +36,13 @@ const MISSING: Record<keyof Company, string> = {
   address: "[Açık adres girilecek]",
   taxOffice: "[Vergi dairesi girilecek]",
   taxNumber: "[Vergi numarası girilecek]",
-  mersis: "[MERSİS numarası girilecek]",
   email: "[E-posta adresi girilecek]",
-  kep: "[KEP adresi girilecek]",
   phone: "[Telefon numarası girilecek]",
 };
 
-/** Şirket alanı: değer, "—" (bilerek boş) veya görünür "[… girilecek]" işareti. */
+/** Şirket alanı: değer veya görünür "[… girilecek]" işareti. */
 export function companyField(key: keyof Company): { value: string; missing: boolean } {
   const v = company[key];
-  if (v === "" && (key === "mersis" || key === "kep")) return { value: "—", missing: false };
   if (v == null || String(v).trim() === "") return { value: MISSING[key], missing: true };
   return { value: String(v), missing: false };
 }

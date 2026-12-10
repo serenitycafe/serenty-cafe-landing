@@ -21,7 +21,6 @@ Kişisel verileriniz, veri sorumlusu sıfatıyla **{{company.legalName}}** ("Ser
 
 - **Adres:** {{company.address}}
 - **E-posta:** {{company.email}}
-- **KEP adresi:** {{company.kep}}
 - **Telefon:** {{company.phone}}
 
 ## 3. Hangi verileri topluyoruz

@@ -15,9 +15,7 @@ Kişisel verilerinizin nasıl işlendiği [Gizlilik Politikası](/gizlilik-polit
 - **İşletme adı:** {{app.name}}
 - **Adres:** {{company.address}}
 - **Vergi dairesi / numarası:** {{company.taxOffice}} / {{company.taxNumber}}
-- **MERSİS numarası:** {{company.mersis}}
 - **E-posta:** {{company.email}}
-- **KEP adresi:** {{company.kep}}
 - **Telefon:** {{company.phone}}
 
 ## 2. Hizmetin kapsamı

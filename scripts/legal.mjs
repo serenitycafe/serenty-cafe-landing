@@ -38,16 +38,12 @@ const MISSING_LABEL = {
   "company.address": "[Açık adres girilecek]",
   "company.email": "[E-posta adresi girilecek]",
   "company.phone": "[Telefon numarası girilecek]",
-  "company.kep": "[KEP adresi girilecek]",
-  "company.mersis": "[MERSİS numarası girilecek]",
   "company.taxOffice": "[Vergi dairesi girilecek]",
   "company.taxNumber": "[Vergi numarası girilecek]",
   siteUrl: "[Site adresi girilecek]",
   "app.name": "[Uygulama adı girilecek]",
 };
 
-/** Bu alanlarda "" (boş metin) "kayıt yok" anlamına gelir ve "—" olarak yazılır. */
-const OPTIONAL_EMPTY = new Set(["company.mersis", "company.kep"]);
 
 /** Metinlerde kullanılabilen yer tutucular. */
 export const PLACEHOLDERS = Object.keys(MISSING_LABEL);
@@ -61,7 +57,6 @@ const get = (obj, path) => path.split(".").reduce((o, k) => (o == null ? undefin
 export function resolvePlaceholder(key, config = siteConfig) {
   if (!(key in MISSING_LABEL)) throw new Error(`legal: bilinmeyen yer tutucu {{${key}}}`);
   const raw = get(config, key);
-  if (raw === "" && OPTIONAL_EMPTY.has(key)) return { value: "—", missing: false };
   if (raw == null || String(raw).trim() === "") return { value: MISSING_LABEL[key], missing: true };
   return { value: String(raw).trim(), missing: false };
 }

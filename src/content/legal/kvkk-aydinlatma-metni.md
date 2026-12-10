@@ -11,10 +11,8 @@ Bu metin, 6698 sayılı Kişisel Verilerin Korunması Kanunu'nun ("Kanun") 10. m
 
 - **Veri sorumlusu:** {{company.legalName}} ("Serenity Cafe")
 - **Adres:** {{company.address}}
-- **MERSİS numarası:** {{company.mersis}}
 - **Vergi dairesi / numarası:** {{company.taxOffice}} / {{company.taxNumber}}
 - **E-posta:** {{company.email}}
-- **KEP adresi:** {{company.kep}}
 - **Telefon:** {{company.phone}}
 
 ## 2. İşlenen kişisel veri kategorileri
@@ -96,7 +94,6 @@ haklarına sahipsiniz.
 Veri Sorumlusuna Başvuru Usul ve Esasları Hakkında Tebliğ uyarınca başvurunuzu Türkçe olarak:
 
 - ıslak imzalı bir dilekçeyle şahsen veya noter aracılığıyla **{{company.address}}** adresine,
-- **kayıtlı elektronik posta (KEP)** ile **{{company.kep}}** adresine, güvenli elektronik imza veya mobil imza ile,
 - daha önce bize bildirdiğiniz ve sistemimizde kayıtlı olan (Uygulama hesabınıza ait) e-posta adresinizden **{{company.email}}** adresine
 
 iletebilirsiniz.

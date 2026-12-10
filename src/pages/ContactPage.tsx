@@ -14,9 +14,7 @@ const COMPANY_ROWS: [string, keyof Company][] = [
   ["Adres", "address"],
   ["Vergi dairesi", "taxOffice"],
   ["Vergi numarası", "taxNumber"],
-  ["MERSİS numarası", "mersis"],
   ["E-posta", "email"],
-  ["KEP adresi", "kep"],
   ["Telefon", "phone"],
 ];
 
@@ -106,9 +104,6 @@ export default function ContactPage() {
               <ul className="list-disc space-y-2 pl-5">
                 <li>
                   Islak imzalı dilekçeyle şahsen veya noter aracılığıyla: <Field k="address" />
-                </li>
-                <li>
-                  Kayıtlı elektronik posta (KEP) ile, güvenli elektronik imza veya mobil imzalı olarak: <Field k="kep" />
                 </li>
                 <li>
                   Uygulama hesabınıza kayıtlı e-posta adresinizden: <Field k="email" />

@@ -53,9 +53,7 @@ Sitedeki tüm işletme ve şirket bilgileri tek dosyadan gelir: **`site.config.m
 | `company.legalName` | Vergi levhasındaki tam ticari unvan (şahıs işletmesiyse ad soyad) |
 | `company.address` | Tebligata elverişli açık adres |
 | `company.taxOffice`, `company.taxNumber` | Vergi dairesi ve numarası |
-| `company.mersis` | MERSİS numarası; yoksa `""` yazın ("—" görünür) |
 | `company.email` | KVKK başvuruları ve hesap silme talepleri için e-posta (ör. `kvkk@serenitycafetr.com`) |
-| `company.kep` | KEP adresi; yoksa `""` yazın |
 | `company.phone` | Şirket telefonu (şu an kafe telefonu) |
 | `siteUrl` | Alan adı (`https://serenitycafetr.com`); canonical, sitemap ve yasal metinler buradan beslenir |
 | `app.appStoreUrl`, `app.googlePlayUrl` | Mağaza bağlantıları (aşağıya bakın) |
@@ -89,7 +87,7 @@ updated: 2026-12-10
 ---
 ```
 
-Gövde düz CommonMark'tır (`##`/`###` başlıklar, paragraflar, `-` ve `1.` listeleri, `**kalın**`, `[bağlantı](adres)`); HTML ve tablo kullanılmaz. Şirket bilgileri yer tutucuyla yazılır ve build sırasında doldurulur: `{{company.legalName}}`, `{{company.address}}`, `{{company.email}}`, `{{company.phone}}`, `{{company.kep}}`, `{{company.mersis}}`, `{{company.taxOffice}}`, `{{company.taxNumber}}`, `{{siteUrl}}`, `{{app.name}}`. Bilinmeyen bir yer tutucu build'i durdurur. Değeri eksik bir yer tutucu bir bağlantının adresindeyse (ör. `mailto:{{company.email}}`) bağlantı kaldırılır, yalnızca işaret metni kalır.
+Gövde düz CommonMark'tır (`##`/`###` başlıklar, paragraflar, `-` ve `1.` listeleri, `**kalın**`, `[bağlantı](adres)`); HTML ve tablo kullanılmaz. Şirket bilgileri yer tutucuyla yazılır ve build sırasında doldurulur: `{{company.legalName}}`, `{{company.address}}`, `{{company.email}}`, `{{company.phone}}`, `{{company.taxOffice}}`, `{{company.taxNumber}}`, `{{siteUrl}}`, `{{app.name}}`. Bilinmeyen bir yer tutucu build'i durdurur. Değeri eksik bir yer tutucu bir bağlantının adresindeyse (ör. `mailto:{{company.email}}`) bağlantı kaldırılır, yalnızca işaret metni kalır.
 
 Bir metni değiştirirken:
 

@@ -12,7 +12,6 @@ Bu metin; {{app.name}} uygulamasında **isteğe bağlı** olarak verebileceğini
 ## 1. İletiyi gönderen
 
 - **Hizmet sağlayıcı:** {{company.legalName}} ("Serenity Cafe")
-- **MERSİS numarası:** {{company.mersis}}
 - **Vergi dairesi / numarası:** {{company.taxOffice}} / {{company.taxNumber}}
 - **Adres:** {{company.address}}
 - **E-posta:** {{company.email}}

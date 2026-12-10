@@ -9,7 +9,6 @@
 // ⚠️  `null` bırakılan şirket alanları sitede ve yasal metinlerde
 //     "[… girilecek]" işaretiyle görünür ve build sırasında UYARI verir.
 //     Mağaza incelemesine göndermeden ÖNCE hepsini doldurun.
-//     `mersis` ve `kep` için kayıt yoksa "" (boş metin) yazın: "—" olarak görünür.
 // =============================================================================
 
 export default {
@@ -37,12 +36,10 @@ export default {
     // Tabelada / uygulamada görünen ad
     tradeName: "Serenity Cafe",
     // Tebligata elverişli açık adres (mahalle, cadde/sokak, no, posta kodu, ilçe/il)
-    address: null,
+    address: "Harbiye, D420 No:31080, 31000 Defne/Hatay",
     taxOffice: null,
     taxNumber: null,
-    mersis: null, // MERSİS no; şahıs işletmesiyse "" yazın
-    email: null, // KVKK başvuruları ve hesap silme talepleri bu adrese gelir (ör. kvkk@serenitycafetr.com)
-    kep: null, // KEP adresi; yoksa "" yazın
+    email: "serenitycafeoriginal@gmail.com", // KVKK başvuruları ve hesap silme talepleri bu adrese gelir (ör. kvkk@serenitycafetr.com)
     phone: "0551 706 31 31",
   },
 
@@ -53,10 +50,10 @@ export default {
     neighborhood: "Harbiye Mah.",
     district: "Defne",
     city: "Hatay",
-    address: "Harbiye Mah., Defne / Hatay",
+    address: "Harbiye, D420 No:31080, 31000 Defne/Hatay",
     phone: "0551 706 31 31",
     phoneTel: "tel:+905517063131",
-    mapsUrl: "https://maps.google.com/?q=Serenity+Cafe+Harbiye+Defne+Hatay",
+    mapsUrl: "https://maps.app.goo.gl/BVhpEwNRpMk43iDV9",
     instagramUrl: "https://www.instagram.com/serentycafe/",
     instagramHandle: "serentycafe",
     hours: [
