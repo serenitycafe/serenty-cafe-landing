@@ -5,10 +5,10 @@
 //   ⚡ Müşteri akışları   automation_flows — hoş geldin, kart dolmak üzere,
 //                         geri kazanma… (automation_flow_save / _delete RPC;
 //                         gönderim: automation_tick, 10 dk)
-//   🌦️ Hava tetikleyicileri  micro_campaigns + app_settings.mod_weather
+//   🌦️ Hava tetikleyicileri  micro_campaigns + app_settings smart.weather
 //                         (WeatherModule). Kendi anahtarı var; sunucuda
-//                         _mod_on('mod_weather') Otomasyonlar AÇIKKEN çalışır.
-//   ⚙️ Genel kurallar     app_settings.mod_automations (gönderim saatleri,
+//                         _mod_on('smart.weather') Otomasyonlar AÇIKKEN çalışır.
+//   ⚙️ Genel kurallar     app_settings smart.automations (gönderim saatleri,
 //                         sıklık sınırı)
 // Düzen: solda liste → şablon → sade editör; sağda telefon önizlemesi.
 // =============================================================================
@@ -36,10 +36,10 @@ export const TRIGGERS = {
   },
   near_reward_idle: {
     icon: "🎯", label: "Kartı dolmak üzere",
-    sentence: (p) => `Bedava kahvesine ≤ ${p.stamps_left ?? 1} damga kalmış ve ${p.idle_days ?? 5} gündür gelmeyen müşteriye`,
+    sentence: (p) => `Ücretsiz kahvesine ≤ ${p.stamps_left ?? 1} yaprak kalmış ve ${p.idle_days ?? 5} gündür gelmeyen müşteriye`,
     hint: "Müşteri gelirse akış biter; bir sonraki boşlukta yeniden başlar.",
     params: [
-      { key: "stamps_left", label: "Bedavaya en fazla kalan damga", min: 1, max: 5, def: 1 },
+      { key: "stamps_left", label: "Ücretsize en fazla kalan yaprak", min: 1, max: 5, def: 1 },
       { key: "idle_days", label: "Kaç gündür gelmiyor", min: 1, max: 60, def: 5, suffix: "gün" },
     ],
   },
@@ -53,8 +53,8 @@ export const TRIGGERS = {
     ],
   },
   unused_free: {
-    icon: "🎁", label: "Bedava hakkını hatırlat",
-    sentence: (p) => `Bedava kahve hakkı olan ve ${p.idle_days ?? 10} gündür gelmeyen müşteriye`,
+    icon: "🎁", label: "Ücretsiz hakkını hatırlat",
+    sentence: (p) => `Ücretsiz kahve hakkı olan ve ${p.idle_days ?? 10} gündür gelmeyen müşteriye`,
     hint: "Hakkını kullanınca ya da gelince durur.",
     params: [{ key: "idle_days", label: "Kaç gündür gelmiyor", min: 1, max: 120, def: 10, suffix: "gün" }],
   },
@@ -64,55 +64,55 @@ const S = (o) => ({ id: uid(), reward_type: "none", only_if_no_visit: false, ...
 export const TEMPLATES = [
   {
     trigger: "welcome", name: "Hoş geldin serisi",
-    desc: "Kayıt → hemen karşılama · 2. gün hatırlatma · 7. gün 1 damga hediye (hâlâ gelmediyse)",
+    desc: "Kayıt → hemen karşılama · 2. gün hatırlatma · 7. gün 1 yaprak hediye (hâlâ gelmediyse)",
     steps: [
-      S({ delay_hours: 0, title: "Hoş geldin {ad}! ☕", body: "Kasada QR kodunu okut, ilk damganı hemen kazan.", title_en: "Welcome {ad}! ☕", body_en: "Scan your QR code at the till and earn your first stamp." }),
-      S({ delay_hours: 48, only_if_no_visit: true, title: "İlk kahven seni bekliyor", body: "Her kahvende bir damga, kart dolunca bir kahve bizden.", title_en: "Your first coffee awaits", body_en: "A stamp with every coffee — fill the card and one's on us." }),
-      S({ delay_hours: 168, only_if_no_visit: true, reward_type: "stamps", reward_amount: 1, title: "Kartına 1 damga ekledik 🎁", body: "Hoş geldin hediyesi kartında. İlk kahvende görüşelim!", title_en: "We added 1 stamp to your card 🎁", body_en: "Your welcome gift is on your card. See you for your first coffee!" }),
+      S({ delay_hours: 0, title: "Hoş geldin {ad}! ☕", body: "Kasada QR kodunu okut, ilk yaprağını hemen kazan.", title_en: "Welcome {ad}! ☕", body_en: "Scan your QR code at the till and earn your first stamp." }),
+      S({ delay_hours: 48, only_if_no_visit: true, title: "İlk kahven seni bekliyor", body: "Her kahvende bir yaprak, kart dolunca bir kahve bizden.", title_en: "Your first coffee awaits", body_en: "A stamp with every coffee — fill the card and one's on us." }),
+      S({ delay_hours: 168, only_if_no_visit: true, reward_type: "stamps", reward_amount: 1, title: "Kartına 1 yaprak ekledik 🎁", body: "Hoş geldin hediyesi kartında. İlk kahvende görüşelim!", title_en: "We added 1 stamp to your card 🎁", body_en: "Your welcome gift is on your card. See you for your first coffee!" }),
     ],
   },
   {
     trigger: "first_visit", name: "İlk ziyaret teşekkürü",
     desc: "İlk kahveden 2 saat sonra teşekkür · 5. gün ikinci ziyaret daveti",
     steps: [
-      S({ delay_hours: 2, title: "İlk damgan hayırlı olsun! 🎉", body: "Bizi tercih ettiğin için teşekkürler. Kartın dolunca kahve bizden.", title_en: "Your first stamp! 🎉", body_en: "Thanks for choosing us. Fill your card and the coffee's on us." }),
-      S({ delay_hours: 120, only_if_no_visit: true, title: "Bir kahve daha?", body: "Kartında {damga} damga var — bir sonrakini birlikte ekleyelim.", title_en: "Another coffee?", body_en: "You have {damga} stamps — let's add the next one together." }),
+      S({ delay_hours: 2, title: "İlk yaprağın hayırlı olsun! 🎉", body: "Bizi tercih ettiğin için teşekkürler. Kartın dolunca kahve bizden.", title_en: "Your first stamp! 🎉", body_en: "Thanks for choosing us. Fill your card and the coffee's on us." }),
+      S({ delay_hours: 120, only_if_no_visit: true, title: "Bir kahve daha?", body: "Kartında {damga} yaprak var — bir sonrakini birlikte ekleyelim.", title_en: "Another coffee?", body_en: "You have {damga} stamps — let's add the next one together." }),
     ],
   },
   {
     trigger: "near_reward_idle", name: "Kartın dolmak üzere", params: { stamps_left: 1, idle_days: 5 },
-    desc: "1 damga kalmış + 5 gündür yok → hatırlatma · 3 gün sonra ikinci dokunuş",
+    desc: "1 yaprak kalmış + 5 gündür yok → hatırlatma · 3 gün sonra ikinci dokunuş",
     steps: [
-      S({ delay_hours: 0, title: "{ad}, bedavaya {kalan} damga kaldı!", body: "Bir kahve daha ve sonraki bizden. Seni bekliyoruz ☕", title_en: "{ad}, just {kalan} stamp to go!", body_en: "One more coffee and the next is on us ☕" }),
-      S({ delay_hours: 72, title: "Kartın tamamlanmayı bekliyor", body: "Bedava kahvene çok az kaldı — bugün uğramaya ne dersin?", title_en: "Your card is almost full", body_en: "Your free coffee is so close — drop by today?" }),
+      S({ delay_hours: 0, title: "{ad}, ücretsize {kalan} yaprak kaldı!", body: "Bir kahve daha ve sonraki bizden. Seni bekliyoruz ☕", title_en: "{ad}, just {kalan} stamp to go!", body_en: "One more coffee and the next is on us ☕" }),
+      S({ delay_hours: 72, title: "Kartın tamamlanmayı bekliyor", body: "Ücretsiz kahvene çok az kaldı — bugün uğramaya ne dersin?", title_en: "Your card is almost full", body_en: "Your free coffee is so close — drop by today?" }),
     ],
   },
   {
     trigger: "winback", name: "Geri kazanma", params: { idle_days: 30, min_visits: 3 },
-    desc: "30 gündür yok → “Seni özledik” · 7 gün sonra 1 damga · 21 gün sonra %20 indirim",
+    desc: "30 gündür yok → “Seni özledik” · 7 gün sonra 1 yaprak · 21 gün sonra %20 indirim",
     steps: [
       S({ delay_hours: 0, title: "Seni özledik ☕", body: "Bir süredir görüşemedik. En sevdiğin kahve hazır.", title_en: "We miss you ☕", body_en: "It's been a while. Your favourite coffee is ready." }),
-      S({ delay_hours: 168, only_if_no_visit: true, reward_type: "stamps", reward_amount: 1, title: "Kartına 1 damga ekledik", body: "Dönüşün için küçük bir hediye — kartında seni bekliyor.", title_en: "We added a stamp to your card", body_en: "A little gift for your return — it's waiting on your card." }),
+      S({ delay_hours: 168, only_if_no_visit: true, reward_type: "stamps", reward_amount: 1, title: "Kartına 1 yaprak ekledik", body: "Dönüşün için küçük bir hediye — kartında seni bekliyor.", title_en: "We added a stamp to your card", body_en: "A little gift for your return — it's waiting on your card." }),
       S({ delay_hours: 504, only_if_no_visit: true, reward_type: "discount", reward_amount: 20, reward_valid_days: 7, title: "Sana özel %20 indirim", body: "7 gün geçerli; kasada QR'ını okutman yeterli.", title_en: "20% off, just for you", body_en: "Valid for 7 days — just scan your QR at the till." }),
     ],
   },
   {
-    trigger: "unused_free", name: "Bedava hakkını unutma", params: { idle_days: 10 },
-    desc: "Bedava hakkı var + 10 gündür yok → hatırlatma",
+    trigger: "unused_free", name: "Ücretsiz hakkını unutma", params: { idle_days: 10 },
+    desc: "Ücretsiz hakkı var + 10 gündür yok → hatırlatma",
     steps: [
-      S({ delay_hours: 0, title: "{bedava} bedava kahven seni bekliyor 🎁", body: "Hakkın hesabında duruyor; kasada QR'ını okutman yeterli.", title_en: "{bedava} free coffee waiting for you 🎁", body_en: "It's in your account — just scan your QR at the till." }),
+      S({ delay_hours: 0, title: "{bedava} ücretsiz kahven seni bekliyor 🎁", body: "Hakkın hesabında duruyor; kasada QR'ını okutman yeterli.", title_en: "{bedava} free coffee waiting for you 🎁", body_en: "It's in your account — just scan your QR at the till." }),
     ],
   },
 ];
 
 const REWARDS = [
   { key: "none", label: "Hediyesiz" },
-  { key: "stamps", label: "Damga", min: 1, max: 5, unit: "damga" },
-  { key: "free_coffee", label: "Bedava kahve", min: 1, max: 2, unit: "adet" },
+  { key: "stamps", label: "Yaprak", min: 1, max: 5, unit: "yaprak" },
+  { key: "free_coffee", label: "Ücretsiz kahve", min: 1, max: 2, unit: "adet" },
   { key: "discount", label: "İndirim", min: 5, max: 50, unit: "%" },
 ];
 const rewardLabel = (s) =>
-  s.reward_type === "stamps" ? `+${s.reward_amount} damga` : s.reward_type === "free_coffee" ? `${s.reward_amount} bedava kahve`
+  s.reward_type === "stamps" ? `+${s.reward_amount} yaprak` : s.reward_type === "free_coffee" ? `${s.reward_amount} ücretsiz kahve`
     : s.reward_type === "discount" ? `%${s.reward_amount} indirim` : "";
 
 const SAMPLE = { ad: "Ayşe", damga: "4", kalan: "1", bedava: "1", gun: "6" };
@@ -142,7 +142,7 @@ function FlowPreview({ flow, focusStep }) {
   const steps = flow?.steps || [];
   return (
     <>
-      <Phone screen="lock" caption={flow ? "Adımlar sırasıyla; “Ayşe, 4 damga” örnek verisiyle doldurulmuş. Turuncu: seçili adım." : "Bir akış seç ya da oluştur."}>
+      <Phone screen="lock" caption={flow ? "Adımlar sırasıyla; “Ayşe, 4 yaprak” örnek verisiyle doldurulmuş. Turuncu: seçili adım." : "Bir akış seç ya da oluştur."}>
         {steps.length ? steps.map((s, i) => <StepPush key={s.id || i} s={s} focused={focusStep === i} />) : null}
       </Phone>
       {flow && steps.some((s) => s.reward_type !== "none") ? (
@@ -363,7 +363,7 @@ function WeatherTab({ wx, openEditor, onToggle, busy }) {
           <div className="sm-hero-text">
             <h2>Hava tetikleyicileri</h2>
             <p>
-              Yağmur, kar, soğuk ya da sıcak havada seçtiğin saatlerde anlık kampanya: bonus damga, bedava kahve, indirim ya da
+              Yağmur, kar, soğuk ya da sıcak havada seçtiğin saatlerde anlık kampanya: bonus yaprak, ücretsiz kahve, indirim ya da
               yalnız bildirim. Hava üç ücretsiz servisle karşılaştırılarak doğrulanır; istersen AI havaya göre kendisi kampanya hazırlar.
             </p>
           </div>
@@ -439,8 +439,8 @@ export default function AutomationsModule({ setting, states, onStateChange }) {
     setView("list");
     setEditing(null);
   };
-  // Hava tetikleyicileri: kendi ayar bölümü (mod_weather), aynı sayfada.
-  const wx = useModuleSetting("mod_weather", states?.mod_weather);
+  // Hava tetikleyicileri: kendi ayar bölümü (smart.weather), aynı sayfada.
+  const wx = useModuleSetting("smart.weather", states?.["smart.weather"]);
   const [wxBusy, setWxBusy] = useState(false);
   const [wxOpen, setWxOpen] = useState(null); // şablondan gelince "manual" | "ai"
   const toggleWeather = async (on) => {
@@ -448,7 +448,7 @@ export default function AutomationsModule({ setting, states, onStateChange }) {
     setWxBusy(true);
     try {
       const v = await wx.save({ ...wx.saved, enabled: on });
-      onStateChange?.("mod_weather", v);
+      onStateChange?.("smart.weather", v);
       toast.success(on ? "Hava tetikleyicileri açıldı" : "Hava tetikleyicileri kapatıldı");
     } catch (e) {
       toast.error("Kaydedilemedi: " + e.message);
@@ -530,7 +530,7 @@ export default function AutomationsModule({ setting, states, onStateChange }) {
           <button type="button" className="au-tpl" onClick={() => goTab("hava", "manual")}>
             <span className="au-tpl-ic">🌧️</span>
             <b>Hava kampanyası</b>
-            <span>Yağmur / kar / soğuk / sıcakta seçtiğin saatlerde: damga, bedava kahve, indirim ya da yalnız bildirim</span>
+            <span>Yağmur / kar / soğuk / sıcakta seçtiğin saatlerde: yaprak, ücretsiz kahve, indirim ya da yalnız bildirim</span>
           </button>
           <button type="button" className="au-tpl" onClick={() => goTab("hava", "ai")}>
             <span className="au-tpl-ic">✨</span>

@@ -10,6 +10,7 @@ import StaffInsights, { useStaffAnalytics } from "../components/StaffInsights.js
 import AiCampaigns from "../components/AiCampaigns.jsx";
 import GameInsights from "../components/GameInsights.jsx";
 import AcquisitionInsights from "../components/AcquisitionInsights.jsx";
+import BlogInsights from "../components/BlogInsights.jsx";
 import { useFalStats } from "../lib/useFalStats";
 import "../styles/AnalyticsPanel.css";
 
@@ -957,6 +958,9 @@ export default function AnalyticsPanel() {
               </div>
             )}
           </div>
+
+          {/* Journal — giriş, okunma oranı, süre, derinlik (components/BlogInsights.jsx) */}
+          <BlogInsights range={data?.range} loading={loading} />
 
           {/* AI analiz + yönetici onaylı kampanyalar (components/AiCampaigns.jsx) */}
           <AiCampaigns />

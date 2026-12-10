@@ -62,9 +62,9 @@ export default function GameAwardsSerenity({ canAward = true }) {
   const load = useCallback(async ({ resetPlan = false } = {}) => {
     setLoading(true);
     try {
-      const data = await rpc("game_award_status");
+      const data = (await rpc("game_award_status")) || {};
       setStatus(data);
-      if (resetPlan) setPlan(data.schedule);
+      if (resetPlan) setPlan(data.schedule || { enabled: true, day: 1, time: "14:00", coffees: 1 });
     } catch (e) {
       toast.error("Ödül durumu alınamadı: " + errText(e));
     } finally {

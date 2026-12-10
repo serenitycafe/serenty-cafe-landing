@@ -21,9 +21,16 @@ import "../styles/ContentPanel.css";
 //   "Yayınla" yazıyı kaydeder VE yayına alır (is_active = true). Yayındaki
 //   yazıda düğme "Güncelle" olur; ileri tarihli yazıda "Zamanla". Yayından
 //   kaldırmak isteğe bağlı, "Diğer ayarlar"da.
-// METİN: uygulama gövdeyi blok dizisi olarak çizer — paragraf, ara başlık
-//   ({h}), alıntı ({quote}). Editörde paragraflar boş satırla ayrılır;
-//   "## " ara başlık, "> " alıntı olur (kayıtta bloklara çevrilir).
+// METİN: uygulama gövdeyi blok dizisi olarak çizer — paragraf (içinde
+//   **kalın**), ara başlık ({h}), alıntı ({quote}), liste ({list}) ve metin içi
+//   görsel ({img, w, h}). Editörde paragraflar boş satırla ayrılır; "## " ara
+//   başlık, "> " alıntı, "- " liste, ![](url "GxY") görsel olur (kayıtta
+//   bloklara çevrilir). Görseller yalnız DİKEY; ölçü kaydedilir → uygulama yer
+//   tutucuyu doğru oranda açar.
+// YORUMLAR: okurların yazdıkları editörün altında; panelden silinir
+//   (post_comments). Okunma analizi: Analiz → Journal.
+// ZAMANLAMA: İçerik Takvimi (Akıllı Modüller) açıkken "Yayından kaldırma"
+//   alanı görünür; sunucu (content_calendar_post_schedule) o an yazıyı kaldırır.
 // GÖRSEL: kapak R2'ye yüklenir (image_url) ya da uygulamaya gömülü hazır
 //   görsellerden biri seçilir (image_key). Değiştirilen/kaldırılan eski
 //   kapak kayıttan sonra, kaydedilmeden kapatılan editörün bu oturumda
@@ -44,9 +51,12 @@ const EMPTY = {
   category: "Serenity",
   author: "Serenity Mutfağı",
   author_role: "",
+  tags: [],
+  question: "",
   featured: false,
   is_active: false,
   published_at: null,
+  unpublish_at: null,
   sort: 0,
 };
 
@@ -55,31 +65,105 @@ const bgImage = (url) => ({ backgroundImage: `url(${JSON.stringify(url)})` });
 // Blok dizisi ⇄ editör metni.
 function blocksToText(body) {
   return (Array.isArray(body) ? body : [])
-    .map((b) =>
-      typeof b === "string" ? b : b && "h" in b ? `## ${b.h}` : b && "quote" in b ? `> ${b.quote}` : "",
-    )
+    .map((b) => {
+      if (typeof b === "string") return b;
+      if (!b || typeof b !== "object") return "";
+      if ("h" in b) return `## ${b.h}`;
+      if ("quote" in b) return `> ${b.quote}`;
+      if (Array.isArray(b.list)) return b.list.map((x) => `- ${x}`).join("\n");
+      if (b.img) return `![](${b.img}${b.w && b.h ? ` "${b.w}x${b.h}"` : ""})`;
+      return "";
+    })
     .filter((s) => s.trim())
     .join("\n\n");
 }
+const IMG_RE = /^!\[[^\]]*\]\((https:\/\/[^)\s]+)(?:\s+"(\d+)x(\d+)")?\)$/;
 function textToBlocks(text) {
-  return String(text || "")
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => {
-      const h = p.match(/^#{1,6}\s+([\s\S]*)$/);
-      if (h) return { h: h[1].replace(/\s*\n\s*/g, " ").trim() };
-      if (p.startsWith(">")) return { quote: p.replace(/^>\s?/gm, "").replace(/\s*\n\s*/g, " ").trim() };
-      return p;
-    })
-    .filter((b) => (typeof b === "string" ? b : b.h ?? b.quote));
+  const out = [];
+  for (const raw of String(text || "").split(/\n\s*\n/)) {
+    const p = raw.trim();
+    if (!p) continue;
+    const h = p.match(/^#{1,6}\s+([\s\S]*)$/);
+    if (h) {
+      out.push({ h: h[1].replace(/\s*\n\s*/g, " ").trim() });
+      continue;
+    }
+    if (p.startsWith(">")) {
+      out.push({ quote: p.replace(/^>\s?/gm, "").replace(/\s*\n\s*/g, " ").trim() });
+      continue;
+    }
+    // Paragraf içinde görsel ve liste satırları kendi bloğuna ayrılır.
+    let para = [];
+    let list = null;
+    const flush = () => {
+      if (para.length) out.push(para.join(" "));
+      if (list) out.push({ list });
+      para = [];
+      list = null;
+    };
+    for (const lineRaw of p.split("\n")) {
+      const line = lineRaw.trim();
+      if (!line) continue;
+      const img = line.match(IMG_RE);
+      const li = line.match(/^[-*•]\s+(.+)$/);
+      if (img) {
+        flush();
+        out.push(img[2] ? { img: img[1], w: Number(img[2]), h: Number(img[3]) } : { img: img[1] });
+      } else if (li) {
+        if (para.length) {
+          out.push(para.join(" "));
+          para = [];
+        }
+        (list ||= []).push(li[1].trim());
+      } else {
+        if (list) {
+          out.push({ list });
+          list = null;
+        }
+        para.push(line);
+      }
+    }
+    flush();
+  }
+  return out.filter((b) => (typeof b === "string" ? b : b.h ?? b.quote ?? b.img ?? b.list?.length));
 }
+const imagesInBody = (md) =>
+  [...String(md || "").matchAll(/!\[[^\]]*\]\((https:\/\/[^)\s]+)/g)].map((m) => m[1]);
+
+// Satır içi **kalın** → önizleme için React düğümleri.
+function inline(text) {
+  return String(text)
+    .split(/(\*\*[^*]+\*\*)/g)
+    .map((part, i) => (/^\*\*[^*]+\*\*$/.test(part) ? <b key={i}>{part.slice(2, -2)}</b> : part));
+}
+
+function measure(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve({ w: img.naturalWidth, h: img.naturalHeight });
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      resolve({ w: 0, h: 0 });
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+}
+
+// R2 en fazla 1080 genişlik saklar → kaydedilen ölçü de o ölçeğe indirilir.
+const scaled = ({ w, h }) => (w > 1080 ? { w: 1080, h: Math.round((h * 1080) / w) } : { w, h });
 
 const fromDb = (p) => ({
   ...EMPTY,
   ...p,
   image_url: p.image_url || "",
   author_role: p.author_role || "",
+  tags: p.tags || [],
+  question: p.question || "",
+  unpublish_at: p.unpublish_at || null,
   body: blocksToText(p.body),
 });
 
@@ -101,7 +185,10 @@ const readingMinutes = (post) =>
     Math.max(
       1,
       Math.ceil(
-        `${post.title} ${post.excerpt} ${String(post.body).replace(/^(#+|>)\s?/gm, "")}`.split(/\s+/).filter(Boolean)
+        `${post.title} ${post.excerpt} ${String(post.body)
+          .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+          .replace(/^(#+|>|[-*•])\s?/gm, "")
+          .replace(/\*\*/g, "")}`.split(/\s+/).filter(Boolean)
           .length / 200,
       ),
     ),
@@ -116,7 +203,7 @@ function tips(post) {
   const long = String(post.body)
     .split(/\n{2,}/)
     .map((b) => b.trim())
-    .filter((b) => b && !/^(#|>)/.test(b))
+    .filter((b) => b && !/^(#|>|!\[|[-*•]\s)/.test(b))
     .filter((p) => sentenceCount(p) > 3);
   if (long.length) out.push(`${long.length} paragraf 3 cümleden uzun — böl.`);
   if (post.body.trim().length > 400 && !/^##\s/m.test(post.body)) out.push("Ara başlık (H) ekle.");
@@ -135,11 +222,15 @@ export default function BlogPanel({ embedded = false }) {
   const canEdit = useCan("content", true);
 
   const [posts, setPosts] = useState([]);
+  const [stats, setStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
   const [original, setOriginal] = useState(null);
   const [saving, setSaving] = useState(false);
   const [coverUploading, setCoverUploading] = useState(false);
+  const [uploading, setUploading] = useState(0);
+  // İçerik Takvimi modülü (Akıllı Modüller): açıkken otomatik yayından kaldırma alanı görünür.
+  const [calendarOn, setCalendarOn] = useState(false);
   const [query, setQuery] = useState("");
   // Bu editör oturumunda yüklenen görseller — kaydedilmeden kapatılırsa bırakılır.
   const sessionUploads = useRef(new Set());
@@ -147,13 +238,30 @@ export default function BlogPanel({ embedded = false }) {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("posts")
-      .select("*")
-      .order("sort", { ascending: true })
-      .order("published_at", { ascending: false });
+    const [{ data, error }, { data: counts }, { data: cal }] = await Promise.all([
+      supabase
+        .from("posts")
+        .select("*")
+        .order("sort", { ascending: true })
+        .order("published_at", { ascending: false }),
+      // Yorum sayıları (liste satırında).
+      supabase.rpc("post_comments_admin", { p_post: null }),
+      supabase.rpc("content_calendar_enabled"),
+    ]);
     if (error) toastRef.current.error(`Yazılar yüklenemedi: ${errText(error)}`);
-    setPosts(data || []);
+    let rows = data || [];
+    // Takvim açıkken yayından kaldırma zamanları (content_schedule) satırlara eklenir.
+    if (cal === true) {
+      const { data: sch } = await supabase
+        .from("content_schedule")
+        .select("target_id, ends_at")
+        .eq("target", "posts");
+      const ends = Object.fromEntries((sch || []).map((r) => [r.target_id, r.ends_at]));
+      rows = rows.map((p) => ({ ...p, unpublish_at: ends[p.id] || null }));
+    }
+    setPosts(rows);
+    setStats(counts && typeof counts === "object" ? counts : {});
+    setCalendarOn(cal === true);
     setLoading(false);
   }, []);
 
@@ -185,7 +293,8 @@ export default function BlogPanel({ embedded = false }) {
   const close = () => {
     if (dirty && !window.confirm("Kaydedilmemiş değişiklikler kaybolacak. Kapatılsın mı?")) return;
     // Kaydedilmemiş yüklemeler: kayıtlı hâlde geçmeyen her şey bırakılır.
-    sessionUploads.current.forEach((u) => u !== original?.image_url && release(u));
+    const kept = new Set([original?.image_url, ...imagesInBody(original?.body)].filter(Boolean));
+    sessionUploads.current.forEach((u) => !kept.has(u) && release(u));
     sessionUploads.current = new Set();
     setEditing(null);
     setOriginal(null);
@@ -235,9 +344,41 @@ export default function BlogPanel({ embedded = false }) {
     }
   };
 
+  // Gövde görseli: yalnız DİKEY. İmlece "yükleniyor" yer tutucusu, bitince gerçek markdown.
+  const uploadBodyImages = async (files, insertAt) => {
+    for (const file of [...files]) {
+      if (!checkFile(file)) continue;
+      const dim = scaled(await measure(file));
+      if (!(dim.h > dim.w)) {
+        toast.error(`Yalnız dikey görsel eklenebilir (yüksekliği genişliğinden büyük). Seçilen: ${dim.w}×${dim.h}.`);
+        continue;
+      }
+      const token = `⏳yükleniyor-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      insertAt(`\n\n${token}\n\n`);
+      setUploading((n) => n + 1);
+      try {
+        const url = await uploadImage(file, MEDIA_MODULE, { id: editing?.id || "journal" });
+        sessionUploads.current.add(url);
+        setEditing((e) => ({ ...e, body: e.body.replace(token, `![](${url} "${dim.w}x${dim.h}")`) }));
+      } catch (e) {
+        setEditing((ed) => ({ ...ed, body: ed.body.replace(`\n\n${token}\n\n`, "\n\n") }));
+        toast.error(`Görsel yüklenemedi: ${errText(e)}`);
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+  };
+
   // Kaydet + yayınla. publish=false yalnız "Yayından kaldır" için.
   const save = async (publish = true) => {
     if (!canEdit) return;
+    if (uploading) return toast.error("Görsel yüklemesi bitmeden kaydedilemez.");
+    if (
+      calendarOn && editing.unpublish_at &&
+      new Date(editing.unpublish_at) <= new Date(editing.published_at || Date.now())
+    ) {
+      return toast.error("Yayından kaldırma zamanı, yayın zamanından sonra olmalı.");
+    }
     if (!editing.title.trim()) return toast.error("Başlık yaz.");
     if (!editing.image_url && !editing.image_key) return toast.error("Kapak görseli ekle.");
     const blocks = textToBlocks(editing.body);
@@ -251,6 +392,8 @@ export default function BlogPanel({ embedded = false }) {
       author_role: editing.author_role.trim().slice(0, 60) || null,
       minutes: readingMinutes(editing),
       body: blocks,
+      tags: editing.tags.slice(0, 10),
+      question: editing.question.trim().slice(0, 200),
       image_url: editing.image_url || null,
       image_key: editing.image_key || null,
       featured: !!editing.featured,
@@ -266,16 +409,38 @@ export default function BlogPanel({ embedded = false }) {
           .select()
           .single();
     const { data, error } = await q;
+    if (error) {
+      setSaving(false);
+      return toast.error(`Kaydedilemedi: ${errText(error)}`);
+    }
+    // İçerik Takvimi: yayından kaldırma zamanı sunucuda planlanır (dakikalık tik kaldırır).
+    let unpublishAt = null;
+    if (calendarOn) {
+      const had = !!original?.unpublish_at;
+      const sched = !publish
+        ? had
+          ? await supabase.rpc("content_calendar_post_unpublish", { p_post: data.id })
+          : { error: null }
+        : editing.unpublish_at || had
+          ? await supabase.rpc("content_calendar_post_schedule", {
+              p_post: data.id,
+              p_publish: data.published_at,
+              p_unpublish: editing.unpublish_at || null,
+            })
+          : { error: null };
+      if (sched.error) toast.error(`Yayından kaldırma zamanı kaydedilemedi: ${errText(sched.error)}`);
+      else if (publish) unpublishAt = editing.unpublish_at || null;
+    }
     setSaving(false);
-    if (error) return toast.error(`Kaydedilemedi: ${errText(error)}`);
 
-    // Artık kullanılmayan görselleri bırak: eski kayıttaki kapak + bu
-    // oturumda yüklenip sonra değiştirilenler.
-    [original?.image_url, ...sessionUploads.current]
+    // Artık kullanılmayan görselleri bırak: eski kayıttaki kapak/gövde görselleri +
+    // bu oturumda yüklenip sonra değiştirilenler.
+    const after = new Set([data.image_url, ...imagesInBody(blocksToText(data.body))].filter(Boolean));
+    [original?.image_url, ...imagesInBody(original?.body), ...sessionUploads.current]
       .filter(Boolean)
-      .forEach((u) => u !== data.image_url && release(u));
+      .forEach((u) => !after.has(u) && release(u));
     sessionUploads.current = new Set();
-    const saved = fromDb(data);
+    const saved = fromDb({ ...data, unpublish_at: unpublishAt });
     setEditing(saved);
     setOriginal(saved);
     const future = publish && data.published_at && new Date(data.published_at) > new Date();
@@ -306,10 +471,49 @@ export default function BlogPanel({ embedded = false }) {
     }
   };
 
+  // --- Yorumlar (editörde açık yazının) ---
+  const [comments, setComments] = useState(null); // null = yükleniyor
+  const loadComments = useCallback(async (postId) => {
+    setComments(null);
+    const { data, error } = await supabase.rpc("post_comments_admin", { p_post: postId });
+    if (error) {
+      toastRef.current.error(`Yorumlar yüklenemedi: ${errText(error)}`);
+      setComments([]);
+      return;
+    }
+    setComments(Array.isArray(data) ? data : []);
+  }, []);
+  useEffect(() => {
+    if (editing?.id) loadComments(editing.id);
+    else setComments([]);
+    // Yalnız açılan yazı değişince (her tuşta değil).
+  }, [editing?.id, loadComments]);
+
+  const askDeleteComment = (c) => {
+    // Ana yorum silinince yanıtları da silinir (DB: on delete cascade).
+    const replyIds = c.parent_id ? [] : (comments || []).filter((x) => x.parent_id === c.id).map((x) => x.id);
+    const snippet = `“${c.body.slice(0, 120)}${c.body.length > 120 ? "…" : ""}”`;
+    setConfirm({
+      title: c.parent_id ? "Yanıt silinsin mi?" : "Yorum silinsin mi?",
+      message: replyIds.length
+        ? `${snippet} ve altındaki ${replyIds.length} yanıt kalıcı olarak silinecek.`
+        : `${snippet} kalıcı olarak silinecek.`,
+      label: c.parent_id ? "Yanıtı sil" : "Yorumu sil",
+      run: async () => {
+        const { error } = await supabase.from("post_comments").delete().eq("id", c.id);
+        if (error) return toast.error(`Silinemedi: ${errText(error)}`);
+        const gone = new Set([c.id, ...replyIds]);
+        setComments((list) => (list || []).filter((x) => !gone.has(x.id)));
+        setStats((st) => ({ ...st, [c.post_id]: Math.max(0, (st[c.post_id] || gone.size) - gone.size) }));
+        toast.success(c.parent_id ? "Yanıt silindi" : "Yorum silindi");
+      },
+    });
+  };
+
   const askDeletePost = (post) =>
     setConfirm({
       title: "Yazı silinsin mi?",
-      message: `“${post.title || "Başlıksız yazı"}” kalıcı olarak silinecek. Bu yazıya bağlı hikâyelerin bağlantısı kaldırılır; bu işlem geri alınamaz.`,
+      message: `“${post.title || "Başlıksız yazı"}” kalıcı olarak silinecek. Yorumları ve görselleri de silinir, bağlı hikâyelerin bağlantısı kaldırılır; bu işlem geri alınamaz.`,
       label: "Yazıyı sil",
       run: () => deletePost(post),
     });
@@ -318,9 +522,9 @@ export default function BlogPanel({ embedded = false }) {
     const { error } = await supabase.from("posts").delete().eq("id", post.id);
     if (error) return toast.error(`Silinemedi: ${errText(error)}`);
     // Satır gitti → kapak artık hiçbir yerde kullanılmıyor; R2'den bırak.
-    const urls = [post.image_url];
+    const urls = [post.image_url, ...imagesInBody(blocksToText(post.body))];
     if (editing?.id === post.id) {
-      urls.push(editing.image_url, ...sessionUploads.current);
+      urls.push(editing.image_url, ...imagesInBody(editing.body), ...sessionUploads.current);
       sessionUploads.current = new Set();
       setEditing(null);
       setOriginal(null);
@@ -342,7 +546,7 @@ export default function BlogPanel({ embedded = false }) {
         <div className="ct-bar">
           <div className="ct-bar-info">
             <span className="ct-intro" style={{ margin: 0 }}>
-              Uygulamadaki Serenity Journal yazıları. İleri tarihli yazı o zamana kadar görünmez.
+              Uygulamadaki Serenity Journal yazıları. Okunma ve süreler: Analiz → Journal.
             </span>
           </div>
           {canEdit && (
@@ -357,7 +561,7 @@ export default function BlogPanel({ embedded = false }) {
         <div className="page-head">
           <div>
             <h1>Serenity Journal</h1>
-            <p className="page-sub">İleri tarihli yazı o zamana kadar uygulamada görünmez.</p>
+            <p className="page-sub">Okunma ve süreler: Analiz → Journal.</p>
           </div>
           {canEdit && (
             <button className="btn-primary" onClick={() => openEditor(null)}>
@@ -405,15 +609,17 @@ export default function BlogPanel({ embedded = false }) {
                 <span className="bl-row-main">
                   <b>{p.title || "(başlıksız)"}</b>
                   <span>
-                    {p.category} · {p.minutes} dk · {p.author}
+                    {p.category} · {p.minutes} dk · {stats[p.id] || 0} yorum
                   </span>
                 </span>
                 {p.featured && p.is_active ? <span className="bl-pill home">Öne çıkan</span> : null}
                 {(() => {
-                  const sched = p.is_active && p.published_at && Date.parse(p.published_at) > Date.now();
+                  const now = Date.now();
+                  const sched = p.is_active && p.published_at && Date.parse(p.published_at) > now;
+                  const ended = p.unpublish_at && Date.parse(p.unpublish_at) <= now && !p.is_active;
                   return (
                     <span className={"bl-pill " + (p.is_active && !sched ? "on" : "off")}>
-                      {sched ? "Zamanlandı" : p.is_active ? "Yayında" : "Taslak"}
+                      {sched ? "Zamanlandı" : p.is_active ? "Yayında" : ended ? "Süresi doldu" : "Taslak"}
                     </span>
                   );
                 })()}
@@ -444,11 +650,16 @@ export default function BlogPanel({ embedded = false }) {
           dirty={dirty}
           saving={saving}
           canEdit={canEdit}
+          uploading={uploading}
           coverUploading={coverUploading}
           onPatch={patch}
           setEditing={setEditing}
           onCover={uploadCover}
           onRemoveCover={removeCover}
+          onBodyImages={uploadBodyImages}
+          comments={comments}
+          onDeleteComment={askDeleteComment}
+          calendarOn={calendarOn}
           onPublish={() => save(true)}
           onUnpublish={() => save(false)}
           onDelete={() => askDeletePost(editing)}
@@ -475,6 +686,41 @@ export default function BlogPanel({ embedded = false }) {
         </div>
       )}
     </div>
+  );
+}
+
+// Panelde tek yorum/yanıt satırı — tam ad (yönetici görür), tarih, metin, sil.
+function CommentItem({ c, reply, canEdit, onDelete }) {
+  const pr = c.profiles || {};
+  const name = `${pr.first_name || ""} ${pr.last_name || ""}`.trim() || pr.email || "İsimsiz";
+  return (
+    <>
+      <div className="bl-comment-meta">
+        {reply && <span className="bl-reply-tag">↳ yanıt</span>}
+        <b>{name}</b>
+        <span>
+          {new Date(c.created_at).toLocaleString("tr-TR", {
+            day: "numeric",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+          {c.edited_at ? " · düzenlendi" : ""}
+        </span>
+        {canEdit && (
+          <button
+            type="button"
+            className="bl-trash"
+            title={reply ? "Yanıtı sil" : "Yorumu sil"}
+            aria-label={reply ? "Yanıtı sil" : "Yorumu sil"}
+            onClick={onDelete}
+          >
+            <TrashIcon />
+          </button>
+        )}
+      </div>
+      <p>{c.body}</p>
+    </>
   );
 }
 
@@ -575,19 +821,27 @@ function Editor({
   dirty,
   saving,
   canEdit,
+  uploading = 0,
   coverUploading,
   onPatch,
   setEditing,
   onCover,
   onRemoveCover,
+  onBodyImages,
   onPublish,
   onUnpublish,
   onDelete,
   onClose,
+  comments,
+  onDeleteComment,
+  calendarOn = false,
 }) {
   const [preview, setPreview] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [tagInput, setTagInput] = useState("");
   const bodyRef = useRef(null);
   const coverInput = useRef(null);
+  const bodyImgInput = useRef(null);
 
   const minutes = readingMinutes(post);
   const hints = useMemo(() => tips(post), [post]);
@@ -628,10 +882,31 @@ function Editor({
     });
   };
   const block = (prefix, placeholder) => insert(`\n\n${prefix}`, "\n\n", placeholder);
+  const insertAtCursor = (text) => {
+    const ta = bodyRef.current;
+    setEditing((e) => {
+      const at = ta && document.activeElement === ta ? ta.selectionStart : e.body.length;
+      return { ...e, body: e.body.slice(0, at) + text + e.body.slice(at) };
+    });
+  };
+
+  const addTag = () => {
+    const t = tagInput.trim().slice(0, 30);
+    if (t && !post.tags.includes(t) && post.tags.length < 10) onPatch("tags", [...post.tags, t]);
+    setTagInput("");
+  };
 
   const published = post.id && post.is_active;
   const futurePublish = post.published_at && Date.parse(post.published_at) > Date.now();
-  const label = saving ? "Kaydediliyor…" : futurePublish ? "Zamanla" : published ? "Güncelle" : "Yayınla";
+  const label = saving
+    ? "Kaydediliyor…"
+    : uploading
+      ? "Görsel yükleniyor…"
+      : futurePublish
+        ? "Zamanla"
+        : published
+          ? "Güncelle"
+          : "Yayınla";
 
   return (
     <div className="bl-ed-root" role="dialog" aria-modal="true" aria-label="Yazı düzenle">
@@ -656,7 +931,7 @@ function Editor({
           {preview ? "✎ Düzenle" : "👁 Önizle"}
         </button>
         {canEdit && (
-          <button className="btn-primary" onClick={onPublish} disabled={saving || (published && !dirty)}>
+          <button className="btn-primary" onClick={onPublish} disabled={saving || uploading > 0 || (published && !dirty)}>
             {label}
           </button>
         )}
@@ -674,17 +949,29 @@ function Editor({
             <div className="bl-preview-md">
               {blocks.map((b, i) =>
                 typeof b === "string" ? (
-                  <p key={i}>{b}</p>
+                  <p key={i}>{inline(b)}</p>
                 ) : "h" in b ? (
                   <h2 key={i}>{b.h}</h2>
-                ) : (
+                ) : "quote" in b ? (
                   <blockquote key={i}>“{b.quote}”</blockquote>
-                ),
+                ) : b.list ? (
+                  <ul key={i}>
+                    {b.list.map((x, j) => (
+                      <li key={j}>{inline(x)}</li>
+                    ))}
+                  </ul>
+                ) : b.img ? (
+                  <img key={i} src={b.img} alt="" />
+                ) : null,
               )}
             </div>
             <div className="bl-preview-meta">
               {post.author}
               {post.author_role ? ` · ${post.author_role}` : ""}
+            </div>
+            <div className="bl-preview-q">
+              <b>{post.question || "Sen ne düşünüyorsun?"}</b>
+              <div className="bl-preview-input">Yorumunu yaz…</div>
             </div>
           </div>
         ) : (
@@ -778,9 +1065,30 @@ function Editor({
                   <button type="button" title="Ara başlık" onClick={() => block("## ", "Ara başlık")}>
                     H
                   </button>
-                  <button type="button" title="Alıntı" onClick={() => block("> ", "Öne çıkan fikir")}>
+                  <button type="button" title="Kalın" onClick={() => insert("**", "**", "önemli")}>
+                    <b>B</b>
+                  </button>
+                  <button type="button" title="Liste" onClick={() => block("- ", "madde")}>
+                    •
+                  </button>
+                  <button type="button" title="Vurgu kutusu" onClick={() => block("> ", "Öne çıkan fikir")}>
                     ❝
                   </button>
+                  <button type="button" title="Dikey görsel ekle" onClick={() => bodyImgInput.current?.click()}>
+                    🖼
+                  </button>
+                  <input
+                    ref={bodyImgInput}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      const files = [...(e.target.files || [])];
+                      e.target.value = "";
+                      if (files.length) onBodyImages(files, insertAtCursor);
+                    }}
+                  />
                   {hints.length > 0 && (
                     <span className="bl-hint" title={hints.join("\n")}>
                       💡 {hints[0]}
@@ -790,14 +1098,32 @@ function Editor({
                 </div>
 
                 <AutoText
-                  className="bl-body"
+                  className={"bl-body" + (dragOver ? " over" : "")}
                   minRows={12}
                   value={post.body}
                   spellCheck
                   placeholder={
-                    "Yazmaya başla…\n\nKısa paragraflar (2-3 cümle), aralarında boş satır. “## ” ara başlık, “> ” alıntı olur."
+                    "Yazmaya başla…\n\nKısa paragraflar (2-3 cümle). Görsel için yapıştır (⌘V) ya da buraya sürükle."
                   }
                   onChange={(v) => setEditing((e) => ({ ...e, body: v }))}
+                  onPaste={(e) => {
+                    const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+                    if (files.length) {
+                      e.preventDefault();
+                      onBodyImages(files, insertAtCursor);
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOver(true);
+                  }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOver(false);
+                    const files = [...(e.dataTransfer?.files || [])];
+                    if (files.length) onBodyImages(files, insertAtCursor);
+                  }}
                   inputRef={bodyRef}
                 />
               </section>
@@ -806,6 +1132,46 @@ function Editor({
               <details className="bl-more">
                 <summary>Diğer ayarlar</summary>
                 <div className="bl-more-grid">
+                  <label className="bl-f">
+                    <span>Yazının sonundaki soru</span>
+                    <input
+                      className="bl-input"
+                      value={post.question}
+                      maxLength={200}
+                      placeholder="Sen ne düşünüyorsun?"
+                      onChange={(e) => onPatch("question", e.target.value)}
+                    />
+                  </label>
+                  <div className="bl-f">
+                    <span>Etiketler (ilgili yazılar bunlarla bulunur)</span>
+                    <div className="bl-tags">
+                      {post.tags.map((t) => (
+                        <span key={t} className="chip on">
+                          {t}
+                          <button
+                            type="button"
+                            aria-label={`${t} etiketini kaldır`}
+                            onClick={() => onPatch("tags", post.tags.filter((x) => x !== t))}
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
+                      <input
+                        value={tagInput}
+                        maxLength={30}
+                        placeholder="Etiket + Enter"
+                        onChange={(e) => setTagInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === ",") {
+                            e.preventDefault();
+                            addTag();
+                          }
+                        }}
+                        onBlur={addTag}
+                      />
+                    </div>
+                  </div>
                   <div className="sm-grid-2">
                     <label className="bl-f">
                       <span>Yazar</span>
@@ -862,6 +1228,16 @@ function Editor({
                           onChange={(e) => onPatch("published_at", fromLocalInput(e.target.value) || null)}
                         />
                       </div>
+                      {calendarOn && (
+                        <div className="field">
+                          <label>Yayından kaldırma</label>
+                          <input
+                            type="datetime-local"
+                            value={toLocalInput(post.unpublish_at)}
+                            onChange={(e) => onPatch("unpublish_at", fromLocalInput(e.target.value) || null)}
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -875,6 +1251,55 @@ function Editor({
                   </div>
                 )}
               </details>
+
+              {/* 4) YORUMLAR — okurların yazdıkları; panelden silinebilir */}
+              {post.id && (
+                <section className="bl-sec bl-comments">
+                  <div className="bl-comments-head">
+                    <b>Yorumlar</b>
+                    <span>{comments ? comments.length : "…"}</span>
+                  </div>
+                  {comments === null ? (
+                    <div className="skeleton-block" style={{ height: 60 }} />
+                  ) : comments.length === 0 ? (
+                    <p className="bl-comments-empty">Bu yazıya henüz yorum yapılmadı.</p>
+                  ) : (
+                    <ul className="bl-comment-list">
+                      {/* Ana yorumlar (en yeni üstte) + altında girintili yanıtları (eskiden yeniye). */}
+                      {comments
+                        .filter((c) => !c.parent_id)
+                        .map((c) => {
+                          const replies = comments
+                            .filter((r) => r.parent_id === c.id)
+                            .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+                          return (
+                            <li key={c.id}>
+                              <CommentItem
+                                c={c}
+                                canEdit={canEdit}
+                                onDelete={() => onDeleteComment({ ...c, post_id: post.id })}
+                              />
+                              {replies.length > 0 && (
+                                <ul className="bl-reply-list">
+                                  {replies.map((r) => (
+                                    <li key={r.id}>
+                                      <CommentItem
+                                        c={r}
+                                        reply
+                                        canEdit={canEdit}
+                                        onDelete={() => onDeleteComment({ ...r, post_id: post.id })}
+                                      />
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </li>
+                          );
+                        })}
+                    </ul>
+                  )}
+                </section>
+              )}
             </div>
           </fieldset>
         )}

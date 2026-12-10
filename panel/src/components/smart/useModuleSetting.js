@@ -1,24 +1,25 @@
 // =============================================================================
 // useModuleSetting — "Akıllı Modüller" ayar bölümünü oku / kaydet
 // =============================================================================
-// Kaynak: app_settings.<section> (mod_churn,
-// mod_content_calendar, mod_weather, mod_automations). Yazma RLS'i: Ayarlar modülü düzenleme
-// yetkisi (supabase/panel_users.sql). Varsayılanlar supabase/akilli_moduller.sql
-// tohumlarıyla AYNI — kayıt yoksa (SQL çalıştırılmadıysa) modül KAPALI görünür.
+// Kaynak: Serenity app_settings.<key> (smart.churn, smart.content_calendar, smart.weather,
+// smart.automations). Yazma RLS'i: Ayarlar modülü düzenleme yetkisi (setting_module → settings).
+// Varsayılanlar serentycafe-app/supabase/migrations/20261212100200_smart_modules.sql
+// tohumlarıyla AYNI — kayıt yoksa (migration çalıştırılmadıysa) modül KAPALI görünür.
+// "section" adı Koordinat'tan korunur; Serenity'de app_settings.key sütununa karşılık gelir.
 // =============================================================================
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 
 export const MODULE_DEFAULTS = {
-  mod_churn: {
+  "smart.churn": {
     enabled: false, window_days: 30, baseline_days: 90, min_baseline_visits: 3,
     risk_threshold: 60, auto_suggest: true, suggest_min_users: 5, cooldown_days: 21,
     reward_type: "discount", reward_amount: 20, reward_valid_days: 10, welcome_card: true,
   },
-  mod_content_calendar: { enabled: false },
+  "smart.content_calendar": { enabled: false },
   // Otomasyon akışları — akışlar automation_flows tablosunda; burada genel kurallar.
-  mod_automations: { enabled: false, send_start: "10:00", send_end: "21:00", min_gap_hours: 20, catchup_hours: 48, max_per_tick: 500 },
-  mod_weather: {
+  "smart.automations": { enabled: false, send_start: "10:00", send_end: "21:00", min_gap_hours: 20, catchup_hours: 48, max_per_tick: 500 },
+  "smart.weather": {
     enabled: false,
     location: { name: "", lat: null, lon: null },
     sources: { open_meteo: true, met_no: true, wttr: true },
@@ -46,10 +47,10 @@ const merge = (section, v) => {
 
 /** Tüm modüllerin açık/kapalı durumu (sekme rozetleri için). */
 export async function fetchModuleStates() {
-  const { data, error } = await supabase.from("app_settings").select("section, value").in("section", MODULE_SECTIONS);
+  const { data, error } = await supabase.from("app_settings").select("key, value").in("key", MODULE_SECTIONS);
   if (error) throw error;
   const map = {};
-  for (const s of MODULE_SECTIONS) map[s] = merge(s, data?.find((r) => r.section === s)?.value);
+  for (const s of MODULE_SECTIONS) map[s] = merge(s, data?.find((r) => r.key === s)?.value);
   return map;
 }
 
@@ -69,7 +70,7 @@ export function useModuleSetting(section, initial) {
       const v = merge(section, next ?? value);
       setSaving(true);
       try {
-        const { error } = await supabase.from("app_settings").upsert({ section, value: v }, { onConflict: "section" });
+        const { error } = await supabase.from("app_settings").upsert({ key: section, value: v }, { onConflict: "key" });
         if (error) throw error;
         if (alive.current) {
           setValue(v);
@@ -100,7 +101,7 @@ export async function callFn(name, body) {
     }
     throw new Error(msg);
   }
-  if (data && data.success === false) throw new Error(data.message || "İşlem başarısız");
+  if (data && (data.success === false || data.ok === false)) throw new Error(data.message || "İşlem başarısız");
   return data;
 }
 

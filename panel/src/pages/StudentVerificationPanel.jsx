@@ -36,6 +36,20 @@ const REASONS = [
   "Belgedeki ad hesapla uyuşmuyor",
 ];
 
+// İndirim süresi: belgedeki başlangıç yılı + bölümün süresi (+ hazırlık) = mezuniyet yılı.
+// İndirim mezuniyet yılının GRAD_DAY gününe kadar geçerli (yaz dönemi ve bütünlemeler dahil).
+const PROGRAMS = [
+  { years: 2, label: "2 yıl", hint: "Önlisans · Yüksek lisans" },
+  { years: 4, label: "4 yıl", hint: "Lisans · Mühendislik" },
+  { years: 5, label: "5 yıl", hint: "Diş · Eczacılık · Veteriner" },
+  { years: 6, label: "6 yıl", hint: "Tıp" },
+];
+const GRAD_DAY = "09-30";
+const thisYear = () => new Date().getFullYear();
+const isoToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Istanbul" });
+const fmtDay = (iso) =>
+  iso ? new Date(iso + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" }) : "—";
+
 const fmt = (d) =>
   d
     ? new Date(d).toLocaleString("tr-TR", {
@@ -66,6 +80,11 @@ export default function StudentVerificationPanel() {
   const [customReason, setCustomReason] = useState("");
   // "Belgenin silineceğini anladım" — işaretlenmeden karar butonu açılmaz.
   const [ack, setAck] = useState(false);
+  // Onayda indirim süresi
+  const [startYear, setStartYear] = useState(thisYear());
+  const [programYears, setProgramYears] = useState(4);
+  const [prep, setPrep] = useState(false);
+  const [untilOverride, setUntilOverride] = useState("");
   const [audit, setAudit] = useState(null);
   const [auditing, setAuditing] = useState(false);
 
@@ -73,6 +92,10 @@ export default function StudentVerificationPanel() {
     setReason(REASONS[0]);
     setCustomReason("");
     setAck(false);
+    setStartYear(thisYear());
+    setProgramYears(4);
+    setPrep(false);
+    setUntilOverride("");
     setConfirm({ row, approve });
   }
 
@@ -328,6 +351,19 @@ export default function StudentVerificationPanel() {
     }
   }
 
+  const gradYear = Number(startYear) + programYears + (prep ? 1 : 0);
+  const computedUntil = Number.isInteger(Number(startYear)) && Number(startYear) >= 1990 ? `${gradYear}-${GRAD_DAY}` : "";
+  const validUntil = untilOverride || computedUntil;
+  const today = isoToday();
+  const maxUntil = `${thisYear() + 10}-12-31`;
+  const untilError = !validUntil
+    ? "Başlangıç yılını gir"
+    : validUntil <= today
+    ? "Bu tarih geçmişte kalıyor: öğrenci zaten mezun olmuş görünüyor"
+    : validUntil > maxUntil
+    ? "En fazla 10 yıl sonrası seçilebilir"
+    : "";
+
   async function decide() {
     if (!confirm || busyId) return;
     const { row, approve } = confirm;
@@ -337,13 +373,23 @@ export default function StudentVerificationPanel() {
       return;
     }
     if (!ack) return;
+    if (approve && untilError) {
+      toast.error(untilError);
+      return;
+    }
     setBusyId(row.id);
     try {
       // Sunucu belgeyi siler, HEAD ile yokluğunu DOĞRULAR, ancak sonra kararı
       // kaydeder — file_deleted: true bu doğrulamanın sonucudur.
-      const res = await callFn({ action: "review", id: row.id, approve, reason: why });
+      const res = await callFn({
+        action: "review",
+        id: row.id,
+        approve,
+        reason: why,
+        valid_until: approve ? validUntil : undefined,
+      });
       toast.success(
-        (approve ? "Onaylandı" : "Reddedildi") +
+        (approve ? `Onaylandı · indirim ${fmtDay(validUntil)} tarihine kadar` : "Reddedildi") +
           (res.file_deleted ? " · belge R2'den silindi (doğrulandı)" : ""),
       );
       setConfirm(null);
@@ -453,6 +499,12 @@ export default function StudentVerificationPanel() {
                       ) : (
                         <td>
                           {fmt(r.reviewed_at)}
+                          {r.status === "approved" && (
+                            <div className="hint" style={{ margin: 0 }}>
+                              {r.valid_until ? `İndirim: ${fmtDay(r.valid_until)} tarihine kadar` : "İndirim: süresiz"}
+                              {r.user_id && r.is_student === false ? " · süresi doldu" : ""}
+                            </div>
+                          )}
                           {r.reject_reason && (
                             <div className="hint" style={{ margin: 0 }}>
                               {r.reject_reason}
@@ -517,9 +569,83 @@ export default function StudentVerificationPanel() {
                   "Bu kullanıcı"}
               </b>{" "}
               {confirm.approve
-                ? "öğrenci olarak işaretlenecek ve bildirim alacak."
+                ? "öğrenci olarak işaretlenecek ve bildirim alacak. İndirim seçtiğin tarihte kendiliğinden biter; müşteriye 14 gün önce hatırlatılır."
                 : "reddedildiğine dair bildirim alacak; dilerse yeni belge yükleyebilir."}
             </p>
+
+            {confirm.approve && (
+              <div className="field sv-validity">
+                <label>Öğrenci indirimi ne zamana kadar?</label>
+                <p className="hint" style={{ margin: "0 0 10px" }}>
+                  Belgedeki başlangıç yılına ve bölümün süresine göre hesaplanır; tarihi elle de değiştirebilirsin.
+                </p>
+                <div className="sv-validity-row">
+                  <div className="sv-validity-year">
+                    <span className="sv-validity-cap">Başlangıç yılı</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1990}
+                      max={thisYear() + 1}
+                      value={startYear}
+                      onChange={(e) => {
+                        setStartYear(e.target.value);
+                        setUntilOverride("");
+                      }}
+                    />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <span className="sv-validity-cap">Bölümün süresi</span>
+                    <div className="sv-validity-chips">
+                      {PROGRAMS.map((p) => (
+                        <button
+                          key={p.years}
+                          type="button"
+                          className={"chip" + (programYears === p.years ? " on" : "")}
+                          title={p.hint}
+                          onClick={() => {
+                            setProgramYears(p.years);
+                            setUntilOverride("");
+                          }}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="field-hint">{PROGRAMS.find((p) => p.years === programYears)?.hint}</span>
+                  </div>
+                </div>
+                <label className="sv-ack" style={{ marginTop: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={prep}
+                    onChange={(e) => {
+                      setPrep(e.target.checked);
+                      setUntilOverride("");
+                    }}
+                  />
+                  Hazırlık sınıfı var (+1 yıl)
+                </label>
+                <div className="sv-validity-result">
+                  <div>
+                    <span className="sv-validity-cap">İndirim bitişi</span>
+                    <input
+                      type="date"
+                      value={validUntil}
+                      min={today}
+                      max={maxUntil}
+                      onChange={(e) => setUntilOverride(e.target.value)}
+                    />
+                  </div>
+                  <p className={untilError ? "sv-validity-msg err" : "sv-validity-msg"}>
+                    {untilError ||
+                      (untilOverride
+                        ? `Elle girildi · ${fmtDay(validUntil)} tarihine kadar`
+                        : `${startYear} + ${programYears}${prep ? " + 1" : ""} yıl → ${gradYear} mezuniyeti · ${fmtDay(validUntil)} tarihine kadar`)}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {!confirm.approve && (
               <div className="field">
@@ -564,7 +690,12 @@ export default function StudentVerificationPanel() {
               <button
                 className={confirm.approve ? "btn-primary" : "btn-primary sv-danger"}
                 onClick={decide}
-                disabled={!ack || !!busyId || (!confirm.approve && reason === "other" && !customReason.trim())}
+                disabled={
+                  !ack ||
+                  !!busyId ||
+                  (confirm.approve && !!untilError) ||
+                  (!confirm.approve && reason === "other" && !customReason.trim())
+                }
               >
                 {busyId
                   ? "Belge siliniyor…"

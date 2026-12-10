@@ -5,7 +5,7 @@
 // Hava kampanyaları Otomasyonlar'ın içinde; Kişisel Anasayfa kaldırıldı.) Bir modül kapalıyken yalnız açıklaması ve anahtarı
 // görünür; açılınca ayrıntıları (ayarlar, listeler, istatistikler) açılır ve
 // uygulamada çalışmaya başlar. Sunucu tarafı da kapalı modülde hiçbir şey
-// yapmaz (supabase/akilli_moduller.sql).
+// yapmaz (serentycafe-app/supabase/migrations/20261212100200_smart_modules.sql).
 //
 // Sekme seçimi ?modul=<anahtar> ile adreste tutulur (yer imi / geri tuşu).
 // =============================================================================
@@ -20,21 +20,21 @@ const AutomationsModule = lazy(() => import("../components/smart/AutomationsModu
 
 export const MODULES = [
   {
-    key: "churn", section: "mod_churn", icon: "💔", label: "Kayıp Tahmini",
+    key: "churn", section: "smart.churn", icon: "💔", label: "Kayıp Tahmini",
     title: "Müşteri Kaybı Tahmini (Churn)",
-    desc: "Ziyaret sıklığı düşen müdavimleri her gece tespit eder, risk puanı verir ve \"Seni özledik\" kampanyası (ücretsiz kahve / indirim) önerir.",
+    desc: "Ziyaret sıklığı düşen müdavimleri her gece tespit eder, risk puanı verir ve \"Seni özledik\" kampanyası (ücretsiz kahve / indirim kuponu) önerir.",
     Comp: ChurnModule,
   },
   {
-    key: "calendar", section: "mod_content_calendar", icon: "🗓️", label: "İçerik Takvimi",
+    key: "calendar", section: "smart.content_calendar", icon: "🗓️", label: "İçerik Takvimi",
     title: "İçerik Takvimi & Zamanlanmış Yayın",
-    desc: "Google Takvim gibi: dilediğin güne/saate zamanlanmış bildirim, açılış ekranı görseli, anasayfa kartı, afiş ya da blog yazısı ekle; tek seferlik veya her gün / hafta / ay / yıl tekrarlı. Zamanı gelince kendiliğinden yayınlanır, süresi bitince kalkar.",
+    desc: "Google Takvim gibi: dilediğin güne/saate zamanlanmış bildirim, açılış ekranı görseli, anasayfa kartı, hikâye kartı ya da Journal yazısı ekle; tek seferlik veya her gün / hafta / ay / yıl tekrarlı. Zamanı gelince kendiliğinden yayınlanır, süresi bitince kalkar.",
     Comp: ContentCalendarModule,
   },
   {
-    key: "automation", section: "mod_automations", icon: "⚡", label: "Otomasyonlar",
+    key: "automation", section: "smart.automations", icon: "⚡", label: "Otomasyonlar",
     title: "Otomasyon Akışları",
-    desc: "Tetikleyiciye bağlı otomatik kampanyalar tek yerde: müşteri akışları (hoş geldin, “kartının dolmasına 1 kaldı ve 5 gündür gelmedin”, geri kazanma, bedava hakkı hatırlatma) ve hava durumu tetikleyicileri (yağmur, kar, soğuk, sıcak). Damga / bedava kahve / indirim hediyesi ya da yalnız bildirim; metinleri ve kampanyaları AI hazırlayabilir.",
+    desc: "Tetikleyiciye bağlı otomatik kampanyalar tek yerde: müşteri akışları (hoş geldin, “kartının dolmasına 1 kaldı ve 5 gündür gelmedin”, geri kazanma, ücretsiz kahve hakkı hatırlatma) ve hava durumu tetikleyicileri (yağmur, kar, soğuk, sıcak). Yaprak / ücretsiz kahve / indirim hediyesi ya da yalnız bildirim; metinleri ve kampanyaları AI hazırlayabilir.",
     Comp: AutomationsModule,
   },
 ];

@@ -165,7 +165,7 @@ export function WelcomeBack({ rewardType, amount, expires, highlight }) {
   const n = amount || 1;
   const reward =
     rewardType === "stamps"
-      ? lang === "en" ? `${n} gift stamps added to your card` : `Kartına ${n} hediye damga eklendi`
+      ? lang === "en" ? `${n} gift stamps added to your card` : `Kartına ${n} hediye yaprak eklendi`
       : rewardType === "free_coffee"
         ? lang === "en" ? `${n} free coffee in your account` : `${n} ücretsiz kahve hesabında`
         : rewardType === "discount"
