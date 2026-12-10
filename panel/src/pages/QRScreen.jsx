@@ -15,6 +15,7 @@ import "../styles/QRScreen.css";
 import { BirthdayScanResult, StaffNoteBadge } from "../components/QrSettingsExtras.jsx";
 import StaffGoals, { useStaffProgress } from "../components/StaffGoals.jsx";
 import StaffPay from "../components/StaffPay.jsx";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
 
 // QR'ın geçerlilik süresini SUNUCU belirler (app_settings loyalty.qr_ttl_seconds,
 // issue_qr_token → expires_at / ttl). Bu değer yalnız yanıt ttl taşımazsa yedek.
@@ -112,7 +113,7 @@ function StaffHeader({ name }) {
       </span>
       <div className="qr-hello-txt">
         <h1>Merhaba{name ? " " + name : ""}</h1>
-        <p>Bugün harika bir kahve günü!</p>
+        <p>{itemText("Bugün harika bir {urun} günü!")}</p>
       </div>
       <StaffNoteBadge />
       <div className="qr-date">
@@ -131,6 +132,7 @@ function StaffHeader({ name }) {
 
 
 export default function QRScreen() {
+  useLoyaltyItem(); // ürün adı (loyalty.item) değişince ekran yenilensin
   const access = usePanelAccess();
   const toast = useToast();
   // QR üretmek / üye numarasıyla işlem yapmak düzenleme yetkisi ister
@@ -677,7 +679,7 @@ export default function QRScreen() {
           <div className="qr-head">
             <span className="title">
               <QrCode size={28} className="qr-title-ic" aria-hidden="true" />
-              Kahve için okut
+              {itemText("{Urun} için okut")}
             </span>
             <div className="qr-head-actions">
               {shareState === "on" ? (
@@ -743,13 +745,13 @@ export default function QRScreen() {
                   )}
                   <div className="scan-msg">
                     {scan.freeUsed
-                      ? "Bu kahve BEDAVA verildi ☕ — ücret alma"
+                      ? itemText("Bu {urun} BEDAVA verildi {urun.emoji} — ücret alma")
                       : scan.coupon
                       ? "ÇARK KUPONU kullanıldı — indirimi uygula"
                       : scan.earnedFree
                       ? scan.freeRemaining > 0
-                        ? `KART DOLDU! ${scan.freeRemaining} ücretsiz kahve hakkı 🎉`
-                        : "KART DOLDU! Ücretsiz kahve hakkı kazandı 🎉"
+                        ? `KART DOLDU! ${scan.freeRemaining} ${itemText("ücretsiz {urun}")} hakkı 🎉`
+                        : itemText("KART DOLDU! Ücretsiz {urun} hakkı kazandı 🎉")
                       : `${scan.count > 1 ? scan.count + " yaprak" : "Yaprak"} eklendi • ${
                           scan.stamps
                         }/${stampGoal} yaprak`}
@@ -778,7 +780,7 @@ export default function QRScreen() {
                       )}
                     </div>
                   )}
-                  {scan.hasAccount && <div className="scan-total">Toplam {scan.total} kahve</div>}
+                  {scan.hasAccount && <div className="scan-total">Toplam {scan.total} {itemText("{urun}")}</div>}
                 </div>
               )}
 
@@ -996,14 +998,14 @@ function MemberBox({ canEdit, stamps, note, goal, onDone }) {
         { p_member_code: member.member_code, p_stamps: stamps, p_note: note.trim() || null },
         { forbidden: "Üye numarasıyla yaprak eklemek için Kasa QR düzenleme yetkisi gerekir." },
       );
-      toast.success(`${r.name || member.name} · +${stamps} yaprak${r.rewards_earned > 0 ? " · KART DOLDU, ücretsiz kahve tanımlandı" : ""}`);
+      toast.success(`${r.name || member.name} · +${stamps} yaprak${r.rewards_earned > 0 ? itemText(" · KART DOLDU, ücretsiz {urun} tanımlandı") : ""}`);
     });
 
   const redeem = () => {
-    if (!window.confirm(`${member.name} adlı müşterinin 1 ücretsiz kahvesi düşülecek. Bu kahve için ücret alma. Devam edilsin mi?`)) return;
+    if (!window.confirm(itemText(`${member.name} adlı müşterinin 1 ücretsiz {urun.poss3} düşülecek. Bu {urun} için ücret alma. Devam edilsin mi?`))) return;
     act(async () => {
       const r = await rpc("staff_redeem_reward", { p_member_code: member.member_code });
-      toast.warn(`${r.name || member.name} ücretsiz kahvesini kullandı — ücret alma.`, { duration: 9000 });
+      toast.warn(itemText(`${r.name || member.name} ücretsiz {urun} hakkını kullandı — ücret alma.`), { duration: 9000 });
     });
   };
 
@@ -1067,7 +1069,7 @@ function MemberBox({ canEdit, stamps, note, goal, onDone }) {
               <span className="sp-stat-val">{member.stamps}/{g}</span>
             </div>
             <div className="sp-stat">
-              <span className="sp-stat-label">Ücretsiz kahve</span>
+              <span className="sp-stat-label">{itemText("Ücretsiz {urun}")}</span>
               <span className={"sp-stat-val" + (member.rewards > 0 ? " earned" : "")}>{member.rewards}</span>
             </div>
             <div className="sp-stat">
@@ -1080,7 +1082,7 @@ function MemberBox({ canEdit, stamps, note, goal, onDone }) {
               +{stamps} yaprak ekle
             </button>
             <button type="button" className="btn-secondary" disabled={!canEdit || busy || member.rewards < 1} onClick={redeem}>
-              🎁 Ücretsiz kahve kullandır
+              🎁 {itemText("Ücretsiz {urun} kullandır")}
             </button>
           </div>
           {note.trim() && <p className="qr-aside-hint">Not: {note.trim()}</p>}
@@ -1155,7 +1157,7 @@ function RecentBox({ refreshKey }) {
             const delta = e.stamps_delta
               ? `${e.stamps_delta > 0 ? "+" : ""}${e.stamps_delta} yaprak`
               : e.rewards_delta
-              ? `${e.rewards_delta > 0 ? "+" : ""}${e.rewards_delta} kahve`
+              ? `${e.rewards_delta > 0 ? "+" : ""}${e.rewards_delta} ${itemText("{urun}")}`
               : "";
             return (
               <div key={e.id} className="feed-row">

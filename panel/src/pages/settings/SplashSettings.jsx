@@ -5,6 +5,8 @@ import { releaseReplaced, uploadImage as uploadMedia } from "../../lib/media";
 import { canEditSetting, usePanelAccess } from "../../lib/panelAccess";
 import { useToast } from "../../components/Toast.jsx";
 import { LoadState, ReadOnlyNote } from "./shared.jsx";
+import { itemText } from "../../lib/loyaltyItem";
+import { ItemChips } from "../../components/ItemPlaceholders.jsx";
 
 // Ayarlar → Görünüm › Açılış & Karşılama (Koordinat SettingsPanel "splash" sekmesi birebir).
 //
@@ -40,8 +42,8 @@ const DEFAULT_ONBOARDING = {
       alt: "Barista tezgâhında elde hazırlanan kahve",
     },
     {
-      title: "Her kahve\nbir **yaprak**",
-      text: "Kasada kartını okut, yaprakları topla. Kart dolunca bir kahve bizden; çark ve oyunlarla çok daha fazlası.",
+      title: "Her {urun}\nbir **yaprak**",
+      text: "Kasada kartını okut, yaprakları topla. Kart dolunca bir {urun} bizden; çark ve oyunlarla çok daha fazlası.",
       alt: "Huzur Kartı ve kahve fincanı",
     },
   ].map((s) => ({ ...s, image_url: "", video_url: "", focus: { x: 50, y: 50 } })),
@@ -502,9 +504,9 @@ export default function SplashSettings() {
                       </div>
                       <div className="ob-phone-text">
                         <p className="ob-phone-title" style={{ "--ob-bold": OB_BRAND_GREEN }}>
-                          {renderEmphasis(sl.title)}
+                          {renderEmphasis(itemText(sl.title))}
                         </p>
-                        {!!sl.text && <p className="ob-phone-body">{sl.text}</p>}
+                        {!!sl.text && <p className="ob-phone-body">{itemText(sl.text)}</p>}
                       </div>
                       <div className="ob-phone-dots">
                         {onboarding.slides.map((_, j) => (
@@ -603,6 +605,7 @@ export default function SplashSettings() {
                     <div className="field">
                       <label>Açıklama (isteğe bağlı)</label>
                       <input type="text" maxLength={160} value={sl.text} onChange={(e) => patch({ text: e.target.value })} />
+                      <ItemChips />
                     </div>
                   </div>
                 </div>

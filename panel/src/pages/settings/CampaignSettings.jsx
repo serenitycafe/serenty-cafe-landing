@@ -1,4 +1,5 @@
 import { clampInt, LoadState, ReadOnlyNote, SaveButton, ToggleRow, useSettingsForm } from "./shared.jsx";
+import { ItemChips } from "../../components/ItemPlaceholders.jsx";
 
 // Ayarlar → Sadakat & Kampanya › Kampanya (Koordinat "Saatli Kampanya" birebir).
 // app_settings campaign.timed — mobil uygulamada ana sayfadaki kampanya kartı bunu okur
@@ -82,6 +83,7 @@ export default function CampaignSettings() {
             disabled={locked}
             onChange={(e) => setCampaign((c) => ({ ...c, text: e.target.value }))}
           />
+          {!locked && <ItemChips />}
         </div>
 
         <div className="field">

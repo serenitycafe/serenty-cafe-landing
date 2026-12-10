@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
+import { itemText } from "../lib/loyaltyItem";
 
 // =============================================================================
 // Personel — seçili dönemde hangi personel kaç QR okuttu
@@ -123,7 +124,7 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
           <div className="sf-totals">
             <div><b>{fmt(total.scans)}</b><span>QR okutma</span></div>
             <div><b>{fmt(total.stamp)}</b><span>yaprak</span></div>
-            <div><b>{fmt(total.free)}</b><span>ücretsiz kahve</span></div>
+            <div><b>{fmt(total.free)}</b><span>{itemText("ücretsiz {urun}")}</span></div>
             <div className="sf-accent"><b>{fmt(total.fresh)}</b><span>yeni müşteri</span></div>
           </div>
 
@@ -174,7 +175,7 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
           </div>
 
           <p className="sf-note">
-            Okutma trendi {periodVs}. Ücretsiz kahve ve kupon kullanımı yeni müşteri sayılmaz.
+            Okutma trendi {periodVs}. {itemText("Ücretsiz {urun}")} ve kupon kullanımı yeni müşteri sayılmaz.
             {unassigned > 0 && (
               <> {fmt(unassigned)} işlem personel bilgisi olmadan kaydedildi (personel hesabı silinmiş).</>
             )}

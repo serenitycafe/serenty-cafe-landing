@@ -3,6 +3,7 @@ import { rpc, errText } from "../lib/api";
 import { downloadCsv, fmt, fmtDateTime, dayStartIso, todayYmd, ymdAdd } from "../lib/format";
 import { ACTIVITY_FILTERS, eventKind } from "../lib/constants";
 import { useToast } from "../components/Toast.jsx";
+import { itemText } from "../lib/loyaltyItem";
 
 // =============================================================================
 // Kasa Hareketleri — Serenity'ye özel ek modül (activity_feed RPC).
@@ -94,7 +95,7 @@ export default function ActivityPanel() {
         { label: "Başlık", key: "title" },
         { label: "Açıklama", key: "description" },
         { label: "Yaprak", key: "stamps_delta" },
-        { label: "Ücretsiz kahve", key: "rewards_delta" },
+        { label: itemText("Ücretsiz {urun}"), key: "rewards_delta" },
         { label: "Personel", key: "staff" },
         { label: "Referans", key: "ref" },
       ]);
@@ -123,7 +124,7 @@ export default function ActivityPanel() {
         <div>
           <h1>Kasa Hareketleri</h1>
           <p className="page-sub">
-            Yaprak, ücretsiz kahve, kupon, hediye ve panel düzeltmeleri. Saatler Türkiye saatine göredir.
+            Yaprak, {itemText("ücretsiz {urun}")}, kupon, hediye ve panel düzeltmeleri. Saatler Türkiye saatine göredir.
           </p>
         </div>
       </div>

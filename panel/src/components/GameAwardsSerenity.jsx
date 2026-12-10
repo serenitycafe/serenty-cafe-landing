@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errText, rpc } from "../lib/api";
 import { useToast } from "./Toast.jsx";
+import { itemText } from "../lib/loyaltyItem";
 
 // =============================================================================
 // GameAwardsSerenity — Koordinat GameAwards'ın Serenity uyarlaması (Ayarlar → Oyun & Fal → Oyunlar)
@@ -27,7 +28,7 @@ const GAME_EMOJI = {
 const CODES = {
   invalid_day: "Gün 1–31 arasında olmalı.",
   invalid_time: "Saat SS:DD biçiminde olmalı.",
-  invalid_coffees: "Kahve adedi 1–10 arasında olmalı.",
+  get invalid_coffees() { return itemText("{Urun} adedi 1–10 arasında olmalı."); },
   period_empty: "Dönem henüz başladı.",
   not_found: "Skor bulunamadı (zaten silinmiş olabilir).",
 };
@@ -108,7 +109,7 @@ export default function GameAwardsSerenity({ canAward = true }) {
   async function distributeNow() {
     const list = winners.map((g) => `• ${g.name}: ${g.top[0].name} (${fmtScore(g.top[0].score)} puan)`).join("\n");
     const ok = window.confirm(
-      `Şu anki birincilere ${coffees}'er ücretsiz kahve tanımlanacak ve bildirim gidecek:\n\n` +
+      `Şu anki birincilere ${coffees}'er ${itemText("ücretsiz {urun}")} tanımlanacak ve bildirim gidecek:\n\n` +
         `${list}\n\n` +
         `Sıralama sıfırlanır, yeni dönem başlar. Bu işlem geri alınamaz.`,
     );
@@ -118,7 +119,7 @@ export default function GameAwardsSerenity({ canAward = true }) {
     try {
       const data = await rpc("game_award_distribute_now", { p_coffees: coffees }, CODES);
       toast.success(
-        data.winners ? `${data.winners} kazanana ${data.coffees} kahve tanımlandı` : "Dönem kapatıldı — hiçbir oyunda skor yoktu",
+        data.winners ? `${data.winners} kazanana ${data.coffees} ${itemText("{urun}")} tanımlandı` : "Dönem kapatıldı — hiçbir oyunda skor yoktu",
       );
       load();
     } catch (e) {
@@ -225,7 +226,7 @@ export default function GameAwardsSerenity({ canAward = true }) {
         </div>
 
         <p className="hint" style={{ margin: "14px 0 0" }}>
-          Her oyunun 1.&apos;sine {coffees} ücretsiz kahve tanımlanır, push ve uygulama içi bildirim gider.{" "}
+          Her oyunun 1.&apos;sine {coffees} {itemText("ücretsiz {urun}")} tanımlanır, push ve uygulama içi bildirim gider.{" "}
           <b>Şimdi dağıt</b> sıralamayı sıfırlayıp yeni dönemi başlatır; planlı dağıtım yine kendi gününde yapılır.
         </p>
       </div>
@@ -294,7 +295,7 @@ export default function GameAwardsSerenity({ canAward = true }) {
               />
             </div>
             <div className="field">
-              <label htmlFor="ga-coffees">Kahve / kazanan</label>
+              <label htmlFor="ga-coffees">{itemText("{Urun} / kazanan")}</label>
               <input
                 id="ga-coffees"
                 type="number"
@@ -307,8 +308,8 @@ export default function GameAwardsSerenity({ canAward = true }) {
             </div>
           </div>
           <p className="field-hint" style={{ marginTop: 10 }}>
-            Dağıtım seçilen saatten sonraki 5 dakika içinde yapılır. Bu ayın günü geçmişse plan gelecek aydan başlar. Kahve
-            adedi elle dağıtımda da kullanılır.
+            Dağıtım seçilen saatten sonraki 5 dakika içinde yapılır. Bu ayın günü geçmişse plan gelecek aydan başlar.{" "}
+            {itemText("{Urun} adedi elle dağıtımda da kullanılır.")}
           </p>
         </div>
       )}
@@ -318,7 +319,7 @@ export default function GameAwardsSerenity({ canAward = true }) {
         <div className="settings-card-head">
           <div>
             <h3>Son Ödüller</h3>
-            <p className="settings-card-sub">Kime, ne zaman kahve tanımlandı</p>
+            <p className="settings-card-sub">{itemText("Kime, ne zaman {urun} tanımlandı")}</p>
           </div>
         </div>
         {history.length === 0 ? (
@@ -333,7 +334,7 @@ export default function GameAwardsSerenity({ canAward = true }) {
                 <div className="ga-hmain">
                   <b>{h.name || "Silinmiş kullanıcı"}</b>
                   <span>
-                    {h.game_name || h.game} · {fmtScore(h.score)} puan · {h.coffees} kahve
+                    {h.game_name || h.game} · {fmtScore(h.score)} puan · {h.coffees} {itemText("{urun}")}
                   </span>
                 </div>
                 <div className="ga-hwhen">

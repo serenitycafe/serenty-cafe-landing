@@ -5,6 +5,7 @@ import { PANEL_MODULES, usePanelAccess } from "../lib/panelAccess";
 import { emailError, normalizeEmail } from "../lib/email";
 import { Check, Eye, EyeOff, KeyRound, Lock, Pencil, ShieldCheck, Sparkles, Trash2, UserCog, UserMinus, X } from "lucide-react";
 import { useToast } from "./Toast.jsx";
+import { itemText } from "../lib/loyaltyItem";
 
 // Ayarlar > Panel Kullanıcıları — yönetim paneline giriş yapacak hesaplar.
 // Yalnız YÖNETİCİ görür. Serenity sunucusu:
@@ -431,7 +432,7 @@ export default function PanelUsers() {
           </p>
           {confirm.kind === "delete" ? (
             <p>
-              Hesap uygulamadaki tüm verisiyle (yaprak, ücretsiz kahve vb.) <b>kalıcı olarak</b> silinir.
+              Hesap uygulamadaki tüm verisiyle (yaprak, {itemText("ücretsiz {urun}")} vb.) <b>kalıcı olarak</b> silinir.
               Bu işlem geri alınamaz. Yalnız panele girişini engellemek istiyorsan
               {" "}<b>Personeli kaldır</b>'ı kullan.
             </p>
@@ -728,7 +729,7 @@ function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
               </div>
               <p className="modal-note">
                 Uygulamaya kasada kaydolup ilk yaprağını bu personelden (QR ya da üye numarası) alan müşteri
-                sayısı (kayıttan en fazla 10 dk sonra ilk yaprak). Önceden kaydolmuş müşteri, ücretsiz kahve ve
+                sayısı (kayıttan en fazla 10 dk sonra ilk yaprak). Önceden kaydolmuş müşteri, {itemText("ücretsiz {urun}")} ve
                 kupon sayılmaz. Personel ilerlemesini QR ekranının üstünde görür; boş bırakılan dönem için
                 hedef çıkmaz.
               </p>

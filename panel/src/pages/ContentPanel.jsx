@@ -13,6 +13,8 @@ import { fromLocalInput, toLocalInput, ScheduleFields, ScheduleBadge } from "../
 import { useLoyaltyConfig } from "../lib/useStampGoal";
 import BlogPanel from "./BlogPanel.jsx";
 import "../styles/ContentPanel.css";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
+import { ItemChips } from "../components/ItemPlaceholders.jsx";
 
 // =============================================================================
 // Anasayfa İçeriği — liste + düzenleme paneli (Koordinat düzeni, Serenity verisi)
@@ -47,7 +49,8 @@ const ICON_OPTIONS = [
 const iconEmoji = (key) => ICON_OPTIONS.find((o) => o.key === key)?.emoji || "☕";
 
 // "Nasıl Çalışır" — app_settings 'home.how_it_works' (herkese açık ayar).
-// ⚠️ SAYILAR YER TUTUCU İLE YAZILIR: {damga} → kart hedefi, {bedava} → ödül adedi
+// ⚠️ SAYILAR YER TUTUCU İLE YAZILIR: {damga} → kart hedefi, {bedava} → ödül adedi,
+// {urun} / {urun.poss2} … → ödül ürünü (Ayarlar → Sadakat › Ödül ürünü, lib/loyaltyItem.js)
 // (Ayarlar → Sadakat). Uygulama yer tutucuları sunucudaki ayarla değiştirir
 // (serentycafe-app src/components/home/HowItWorks.js), metin ayar değişince doğru kalır.
 const HIW_KEY = "home.how_it_works";
@@ -55,11 +58,11 @@ const HIW_TAB = "how_it_works";
 const DEFAULT_HOW_IT_WORKS = {
   eyebrow: "Kolay ve keyifli",
   title: "Huzur Kartı Nasıl Çalışır?",
-  subtitle: "Daha fazla kahve, daha fazla ödül. Sadece 3 adımda hemen başla.",
+  subtitle: "Daha fazla {urun}, daha fazla ödül. Sadece 3 adımda hemen başla.",
   steps: [
     { title: "Kasadaki QR kodu okut", text: "Ödemeden önce kasadaki QR kodu uygulamayla okut, yaprağını al." },
-    { title: "Her kahvede bir yaprak kazan", text: "Her alışverişte yaprak biriktir, seviyeni yükselt." },
-    { title: "{damga} yaprak, {bedava} kahve bedava!", text: "{damga} yaprak biriktirdiğinde {bedava} kahven bizden." },
+    { title: "Her {urun.loc} bir yaprak kazan", text: "Her alışverişte yaprak biriktir, seviyeni yükselt." },
+    { title: "{damga} yaprak, {bedava} {urun} bedava!", text: "{damga} yaprak biriktirdiğinde {bedava} {urun.poss2} bizden." },
   ],
 };
 // Uygulamada adımlar tek satırda yan yana; 4'ten fazlası telefonda sığmıyor.
@@ -545,6 +548,7 @@ function Toggle({ on, onChange, title, hint }) {
 }
 
 export default function ContentPanel() {
+  useLoyaltyItem(); // önizlemeler ödül ürünüyle ({urun}) çizilir
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
@@ -1181,10 +1185,13 @@ export default function ContentPanel() {
               )}
               <p className="ct-tip">
                 <b>İpucu:</b> <code>{"{damga}"}</code> kart hedefine (şu an {loyalty.stampsPerCard} yaprak),{" "}
-                <code>{"{bedava}"}</code> ücretsiz kahve sayısına (şu an {loyalty.freePerCard}),{" "}
-                <code>{"{damga+1}"}</code> “kaçıncı kahve bedava” bilgisine dönüşür. Sayılar Ayarlar →
-                Sadakat&apos;ten gelir. Görseller saydam arka planlı PNG olursa en iyi sonucu verir.
+                <code>{"{bedava}"}</code> ücretsiz {itemText("{urun}")} sayısına (şu an {loyalty.freePerCard}),{" "}
+                <code>{"{damga+1}"}</code> “kaçıncı {itemText("{urun}")} bedava” bilgisine dönüşür; <code>{"{urun}"}</code>,{" "}
+                <code>{"{Urun}"}</code>, <code>{"{urun.poss2}"}</code> … ödül ürününün adına (şu an “{itemText("{urun}")}”).
+                Sayılar ve ürün Ayarlar → Sadakat&apos;ten gelir. Görseller saydam arka planlı PNG olursa en iyi sonucu
+                verir.
               </p>
+              <ItemChips extra={["{damga}", "{damga+1}", "{bedava}"]} />
             </fieldset>
             <div className="ct-preview-col">
               <span className="ct-label">Uygulamadaki görünüm</span>
@@ -1525,9 +1532,10 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
         <Field label="Üst satır" hint={`Rozet olarak görünür. ${count("eyebrow", 48)}`}>
           {input("eyebrow", { maxLength: 48, placeholder: "Örn. Bu hafta" })}
         </Field>
-        <Field label="Başlık *" hint={`{ad} = müşterinin adı. ${count("title", 80)}`}>
-          {input("title", { maxLength: 80, placeholder: "{ad}, sabah kahven %15 indirimli" })}
+        <Field label="Başlık *" hint={`{ad} = müşterinin adı, {urun} = ödül ürünü. ${count("title", 80)}`}>
+          {input("title", { maxLength: 80, placeholder: "{ad}, {urun.poss2} %15 indirimli" })}
         </Field>
+        <ItemChips extra={["{ad}"]} />
         <Field label="Açıklama" hint={count("text", 120)}>
           {area("text", 2, { maxLength: 120 })}
         </Field>
@@ -1551,7 +1559,7 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
             <option value="">Herkes</option>
             {tiers.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name} ({t.min_coffee}+ kahve)
+                {t.name} ({t.min_coffee}+ {itemText("{urun}")})
               </option>
             ))}
           </select>
@@ -1571,8 +1579,8 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
               {hasText ? (
                 <div className="cmp-grad">
                   {it.eyebrow?.trim() ? <span className="cmp-badge">{it.eyebrow}</span> : null}
-                  {it.title?.trim() ? <b className="cmp-title">{it.title.replace(/\{ad\}/g, "Ayşe")}</b> : null}
-                  {it.text?.trim() ? <span className="cmp-text">{it.text}</span> : null}
+                  {it.title?.trim() ? <b className="cmp-title">{itemText(it.title.replace(/\{ad\}/g, "Ayşe"))}</b> : null}
+                  {it.text?.trim() ? <span className="cmp-text">{itemText(it.text)}</span> : null}
                 </div>
               ) : null}
             </div>
@@ -1604,6 +1612,7 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
         <Field label="Detay" hint={`Kampanya sayfasında görünür. ${count("detail", 1200)}`}>
           {area("detail", 5, { maxLength: 1200 })}
         </Field>
+        <ItemChips />
         <div className="sm-grid-2">
           <Field label="Rozet" hint="Örn. %15, YENİ">
             {input("badge", { maxLength: 12 })}
@@ -1638,8 +1647,8 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
           >
             <div className="cmp-grad">
               {it.badge?.trim() ? <span className="cmp-badge">{it.badge}</span> : null}
-              <b className="cmp-title">{it.title?.trim() || "Kampanya başlığı"}</b>
-              {it.text?.trim() ? <span className="cmp-text">{it.text}</span> : null}
+              <b className="cmp-title">{itemText(it.title?.trim() || "Kampanya başlığı")}</b>
+              {it.text?.trim() ? <span className="cmp-text">{itemText(it.text)}</span> : null}
             </div>
           </div>
         </div>
@@ -1789,6 +1798,7 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
       <>
         <Field label="Başlık">{input("title", { maxLength: 80 })}</Field>
         <Field label="Metin">{area("text", 3, { maxLength: 240 })}</Field>
+        <ItemChips />
         <span className="ct-label">İkon</span>
         <div className="icon-picker">
           {ICON_OPTIONS.map((ic) => (
@@ -1809,8 +1819,8 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
           <div className="announce-preview" style={{ marginTop: 0 }}>
             <div className="ap-ic">{iconEmoji(it.icon)}</div>
             <div className="ap-txt">
-              <b>{it.title || "Başlık"}</b>
-              <span>{it.text || "Metin"}</span>
+              <b>{itemText(it.title || "Başlık")}</b>
+              <span>{itemText(it.text || "Metin")}</span>
             </div>
           </div>
         </div>
@@ -1900,7 +1910,8 @@ function HowItWorksPreview({ hiw, loyalty }) {
     (t || "")
       .replace(/\{damga\s*\+\s*1\}/gi, String(loyalty.stampsPerCard + 1))
       .replace(/\{damga\}/gi, String(loyalty.stampsPerCard))
-      .replace(/\{bedava\}/gi, String(loyalty.freePerCard));
+      .replace(/\{bedava\}/gi, String(loyalty.freePerCard))
+      .replace(/\{(?:urun|Urun)(?:\.[a-z0-9_]+)?\}/g, (m) => itemText(m));
   const title = fill(hiw.title.trim() || DEFAULT_HOW_IT_WORKS.title);
   const cut = title.search(/nasıl\s+çalışır/i);
   const [lead, accent] = cut > 0 ? [title.slice(0, cut), title.slice(cut)] : [title, ""];

@@ -8,6 +8,8 @@ import { uploadImage as uploadMedia } from "../lib/media";
 import { useToast } from "../components/Toast.jsx";
 import { PUSH_TARGETS, buildLaunchUrl, parseLaunchUrl } from "../lib/pushTargets";
 import "../styles/NotificationsPanel.css";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
+import { ItemChips } from "../components/ItemPlaceholders.jsx";
 
 // =============================================================================
 // Bildirim Gönder — Serenity (Koordinat kasa-web NotificationsPanel ile birebir)
@@ -117,24 +119,24 @@ const NUM_PARAMS = {
   active_days: { key: "active_days", label: "Son kaç günde gelen", min: 1, max: 365, default: 30 },
   new_days: { key: "new_days", label: "Son kaç günde katılan", min: 1, max: 365, default: 7 },
   min_stamps: { key: "min_stamps", label: "Kartında en az yaprak", min: 0, max: 50, default: 6 },
-  min_coffee: { key: "min_coffee", label: "En az toplam kahve", min: 0, max: 100000, default: 10 },
-  max_coffee: { key: "max_coffee", label: "En fazla toplam kahve", min: 0, max: 100000, default: "" },
+  min_coffee: { key: "min_coffee", label: "En az toplam {urun}", min: 0, max: 100000, default: 10 },
+  max_coffee: { key: "max_coffee", label: "En fazla toplam {urun}", min: 0, max: 100000, default: "" },
 };
 const FLAG_PARAMS = [
-  ["has_reward", "Kullanılmamış ücretsiz kahvesi olanlar"],
+  ["has_reward", "Kullanılmamış ücretsiz {urun.poss3} olanlar"],
   ["birthday_month", "Doğum günü bu ay olanlar"],
   ["marketing_only", "Yalnız pazarlama izni (ETK) verenler"],
 ];
 
 const SEGMENTS = [
-  { key: "inactive", title: "Gelmeyi bırakanlar", description: "Belirli bir süredir kahve almayan (ya da hiç almamış) müşteriler.", params: [NUM_PARAMS.inactive_days] },
-  { key: "active", title: "Son günlerde gelenler", description: "Yakın zamanda en az bir kez kahve alan müşteriler.", params: [NUM_PARAMS.active_days] },
+  { key: "inactive", title: "Gelmeyi bırakanlar", description: "Belirli bir süredir {urun} almayan (ya da hiç almamış) müşteriler.", params: [NUM_PARAMS.inactive_days] },
+  { key: "active", title: "Son günlerde gelenler", description: "Yakın zamanda en az bir kez {urun} alan müşteriler.", params: [NUM_PARAMS.active_days] },
   { key: "new", title: "Yeni katılanlar", description: "Uygulamaya son günlerde üye olanlar.", params: [NUM_PARAMS.new_days] },
   { key: "near_reward", title: "Kartı dolmak üzere olanlar", description: "Huzur Kartında en az belirtilen sayıda yaprağı olanlar.", params: [NUM_PARAMS.min_stamps] },
-  { key: "has_reward", title: "Ücretsiz kahvesi olanlar", description: "Henüz kullanmadığı ücretsiz kahvesi bulunan müşteriler.", fixed: { has_reward: true }, params: [] },
+  { key: "has_reward", title: "Ücretsiz {urun.poss3} olanlar", description: "Henüz kullanmadığı ücretsiz {urun.poss3} bulunan müşteriler.", fixed: { has_reward: true }, params: [] },
   { key: "birthday", title: "Bu ay doğum günü olanlar", description: "Doğum günü içinde bulunduğumuz ayda olan müşteriler.", fixed: { birthday_month: true }, params: [] },
-  { key: "tiers", title: "Seviyeye göre", description: "Seçilen seviyelerdeki müşteriler (toplam kahveye göre).", params: [], tiers: true },
-  { key: "coffee", title: "Toplam kahveye göre", description: "Toplam kahve sayısı belirtilen aralıkta olanlar (boş = sınır yok).", params: [NUM_PARAMS.min_coffee, NUM_PARAMS.max_coffee] },
+  { key: "tiers", title: "Seviyeye göre", description: "Seçilen seviyelerdeki müşteriler (toplam {urun.dat} göre).", params: [], tiers: true },
+  { key: "coffee", title: "Toplam {urun.dat} göre", description: "Toplam {urun} sayısı belirtilen aralıkta olanlar (boş = sınır yok).", params: [NUM_PARAMS.min_coffee, NUM_PARAMS.max_coffee] },
   { key: "marketing", title: "Pazarlama izni verenler", description: "Ticari ileti (ETK) izni vermiş müşteriler.", fixed: { marketing_only: true }, params: [] },
   { key: "custom", title: "Özel (birden çok ölçüt)", description: "Ölçütler VE ile birleşir; boş bırakılan ölçüt uygulanmaz.", params: Object.values(NUM_PARAMS), tiers: true, flags: true },
   { key: "user", title: "Belirli kişiler", description: "Aradığın müşterileri tek tek seç.", params: [] },
@@ -299,6 +301,8 @@ function segmentFromRow(target, seg = {}) {
 }
 
 // Form → sunucuya giden kanonik payload (notification_compose doğrular).
+// Ödül ürünü yer tutucuları ({urun}, {Urun.acc} …) gönderim/plan anında o anki
+// ürünle doldurulur — push metni sunucu tarafında ayrıca işlenmeden doğru çıkar.
 // https hedefi (Web sayfası) link_url'e ayrılır; push'a dokununca Bildirimler açılır.
 function payloadFromForm(form) {
   const { target, segment } = buildSegment(form);
@@ -306,9 +310,9 @@ function payloadFromForm(form) {
   const isWeb = /^https:\/\//i.test(url);
   return {
     type: form.type,
-    title: form.title.trim(),
-    subtitle: form.subtitle.trim() || undefined,
-    message: form.message.trim(),
+    title: itemText(form.title.trim()),
+    subtitle: itemText(form.subtitle.trim()) || undefined,
+    message: itemText(form.message.trim()),
     image: form.image || undefined,
     launchUrl: !isWeb && url ? url : undefined,
     linkUrl: isWeb ? url : undefined,
@@ -388,6 +392,7 @@ function segDefaults(key) {
 }
 
 export default function NotificationsPanel() {
+  useLoyaltyItem(); // önizleme + segment etiketleri ödül ürünüyle çizilir
   const toast = useToast();
   const canEdit = useCan("notifications", true);
 
@@ -579,7 +584,7 @@ export default function NotificationsPanel() {
   const segLabelOf = (key, params) => {
     if (!key || key === "all") return "Tüm müşteriler";
     if (key === "user") return `${(params?.user_ids || []).length} kişi`;
-    return SEGMENTS.find((c) => c.key === key)?.title || "Segment";
+    return itemText(SEGMENTS.find((c) => c.key === key)?.title || "Segment");
   };
   const segLabelRow = (target, seg) => {
     const s = segmentFromRow(target, seg);
@@ -1086,7 +1091,7 @@ export default function NotificationsPanel() {
                 value={form.subtitle}
                 maxLength={MAX_SUBTITLE}
                 onChange={(e) => set("subtitle")(e.target.value)}
-                placeholder="Sana özel kampanyalar seni bekliyor ☕"
+                placeholder={itemText("Sana özel kampanyalar seni bekliyor {urun.emoji}")}
               />
             </div>
 
@@ -1104,8 +1109,9 @@ export default function NotificationsPanel() {
                 maxLength={MAX_MESSAGE}
                 rows={3}
                 onChange={(e) => set("message")(e.target.value)}
-                placeholder="Yapraklarını topla, kartın dolunca kahve senden değil bizden! 🎁"
+                placeholder={itemText("Yapraklarını topla, kartın dolunca {urun} senden değil bizden! 🎁")}
               />
+              <ItemChips />
             </div>
 
             {/* Görsel */}
@@ -1222,18 +1228,18 @@ export default function NotificationsPanel() {
                 <option value="all">Tüm müşteriler</option>
                 {SEGMENTS.map((c) => (
                   <option key={c.key} value={c.key}>
-                    {c.title}
+                    {itemText(c.title)}
                   </option>
                 ))}
               </select>
               {segMeta && form.segment !== "all" && (
                 <>
-                  <p className="hint">{segMeta.description}</p>
+                  <p className="hint">{itemText(segMeta.description)}</p>
                   {segMeta.params.length > 0 && (
                     <div className="notif-seg-params">
                       {segMeta.params.map((prm) => (
                         <label key={prm.key} className="notif-seg-param">
-                          <span>{prm.label}</span>
+                          <span>{itemText(prm.label)}</span>
                           <input
                             className="notif-input"
                             type="number"
@@ -1277,7 +1283,7 @@ export default function NotificationsPanel() {
                       {FLAG_PARAMS.map(([k, label]) => (
                         <label key={k}>
                           <input type="checkbox" checked={!!form.segmentParams[k]} onChange={(e) => setParam(k, e.target.checked)} />
-                          {label}
+                          {itemText(label)}
                         </label>
                       ))}
                     </div>
@@ -1423,9 +1429,9 @@ export default function NotificationsPanel() {
                 </div>
                 <div className="ios-notif-body">
                   <div className="ios-notif-app">SERENITY CAFE • şimdi</div>
-                  <div className="ios-notif-title">{form.title || "Bildirim başlığı"}</div>
-                  {form.subtitle ? <div className="ios-notif-sub">{form.subtitle}</div> : null}
-                  <div className="ios-notif-msg">{form.message || "Bildirim mesajı burada görünecek."}</div>
+                  <div className="ios-notif-title">{itemText(form.title) || "Bildirim başlığı"}</div>
+                  {form.subtitle ? <div className="ios-notif-sub">{itemText(form.subtitle)}</div> : null}
+                  <div className="ios-notif-msg">{itemText(form.message) || "Bildirim mesajı burada görünecek."}</div>
                 </div>
                 {form.image ? (
                   <div className="ios-notif-thumb">
@@ -1448,8 +1454,8 @@ export default function NotificationsPanel() {
                   {TYPE_ICON[form.type] || "🔔"}
                 </div>
                 <div className="inapp-txt">
-                  <b>{form.title || "Bildirim başlığı"}</b>
-                  <span>{form.message || "Bildirim mesajı burada görünecek."}</span>
+                  <b>{itemText(form.title) || "Bildirim başlığı"}</b>
+                  <span>{itemText(form.message) || "Bildirim mesajı burada görünecek."}</span>
                   <small>şimdi</small>
                 </div>
               </div>

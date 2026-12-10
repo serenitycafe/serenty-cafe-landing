@@ -9,6 +9,7 @@ import { useToast } from "../components/Toast.jsx";
 import { fetchCustomers } from "./AdminPanel.jsx";
 import { RolesManager, RoleModal, assignCustomerRole, useCustomerRoles } from "../components/CustomerRoles.jsx";
 import "../styles/UsersPanel.css";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
 
 const PAGE_SIZE = 12;
 
@@ -76,6 +77,7 @@ function freeOf(u) {
 }
 
 export default function UsersPanel() {
+  const item = useLoyaltyItem();
   // Yaprak hedefi panel ayarından (loyalty.stamp_goal) — bkz. useStampGoal.
   const STAMP_GOAL = useStampGoal();
   const access = usePanelAccess();
@@ -338,7 +340,7 @@ export default function UsersPanel() {
   async function deleteUser(u) {
     if (
       !window.confirm(
-        `"${displayName(u)}" kalıcı olarak silinsin mi?\nBu işlem GERİ ALINAMAZ; yaprakları, ücretsiz kahveleri, kuponları ve mesajları da silinir.`
+        `"${displayName(u)}" kalıcı olarak silinsin mi?\nBu işlem GERİ ALINAMAZ; yaprakları, ${itemText("ücretsiz {urun} hakları")}, kuponları ve mesajları da silinir.`
       )
     )
       return false;
@@ -362,8 +364,8 @@ export default function UsersPanel() {
       { label: "Rol", value: (r) => r.custom_role || "" },
       { label: "Seviye", value: (r) => tierOf(r.tier)?.name || r.tier || "" },
       { label: "Yaprak", key: "stamps" },
-      { label: "Ücretsiz kahve", key: "rewards" },
-      { label: "Toplam kahve", key: "total_coffee" },
+      { label: itemText("Ücretsiz {urun}"), key: "rewards" },
+      { label: itemText("Toplam {urun}"), key: "total_coffee" },
       { label: "Son alışveriş", value: (r) => (r.last_purchase_at ? fmtDateTime(r.last_purchase_at) : "") },
       { label: "Katılım", value: (r) => (r.created_at ? fmtDate(r.created_at) : "") },
       { label: "Pazarlama izni", value: (r) => (r.marketing_consent_at ? "evet" : "hayır") },
@@ -377,7 +379,7 @@ export default function UsersPanel() {
         <div>
           <h1>Kullanıcılar</h1>
           <p className="page-sub">
-            Toplam <b>{total}</b> kayıtlı müşteri. Bedava kahve ve yaprak düzelt,
+            Toplam <b>{total}</b> kayıtlı müşteri. Bedava {item.name} ve yaprak düzelt,
             kupon tanımla, hesabı pasifleştir{admin ? " veya sil" : ""}. Ada
             tıklayınca hesap ayrıntıları açılır.
           </p>
@@ -440,7 +442,7 @@ export default function UsersPanel() {
         <button
           className={"chip" + (onlyFree ? " on" : "")}
           onClick={toggleFree}
-          title="Sadece ücretsiz kahve hakkı olanlar"
+          title={`Sadece ücretsiz ${item.name} hakkı olanlar`}
         >
           🎁 Ücretsiz hakkı
         </button>
@@ -561,7 +563,7 @@ export default function UsersPanel() {
                               u.forced_tier
                                 ? `Atanmış sabit seviye: ${forced?.label || u.forced_tier}`
                                 : tier
-                                ? `${tier.min_coffee}+ kahve`
+                                ? `${tier.min_coffee}+ ${item.name}`
                                 : u.tier
                             }
                           >
@@ -608,9 +610,9 @@ export default function UsersPanel() {
                             className="mini-btn"
                             disabled={!canEdit}
                             onClick={() => setModal({ user: u, mode: "free" })}
-                            title="Bedava kahve / yaprak ekle veya çıkar"
+                            title={`Bedava ${item.name} / yaprak ekle veya çıkar`}
                           >
-                            ☕ Bedava
+                            {item.emoji} Bedava
                           </button>
                           <button
                             className="mini-btn"
@@ -855,9 +857,9 @@ function CustomerDrawer({
 
               <div className="us-stats">
                 <div><b>{a?.stamps ?? 0}</b><span>Yaprak</span></div>
-                <div><b>{a?.rewards ?? 0}</b><span>Ücretsiz kahve</span></div>
-                <div><b>{a?.total_coffee ?? 0}</b><span>Toplam kahve</span></div>
-                <div><b>{a?.rewards_redeemed ?? 0}</b><span>Kullanılan kahve</span></div>
+                <div><b>{a?.rewards ?? 0}</b><span>{itemText("Ücretsiz {urun}")}</span></div>
+                <div><b>{a?.total_coffee ?? 0}</b><span>{itemText("Toplam {urun}")}</span></div>
+                <div><b>{a?.rewards_redeemed ?? 0}</b><span>{itemText("Kullanılan {urun}")}</span></div>
                 <div><b>{d.gifts?.sent ?? 0} / {d.gifts?.received ?? 0}</b><span>Hediye (gönd./alınan)</span></div>
                 <div><b>{d.referrals ?? 0}</b><span>Davet ettiği</span></div>
               </div>
@@ -896,7 +898,7 @@ function CustomerDrawer({
                       const k = eventKind(e.kind);
                       const deltas = [
                         e.stamps_delta ? `${e.stamps_delta > 0 ? "+" : ""}${e.stamps_delta} yaprak` : null,
-                        e.rewards_delta ? `${e.rewards_delta > 0 ? "+" : ""}${e.rewards_delta} kahve` : null,
+                        e.rewards_delta ? `${e.rewards_delta > 0 ? "+" : ""}${e.rewards_delta} ${itemText("{urun}")}` : null,
                       ]
                         .filter(Boolean)
                         .join(" · ");
@@ -998,7 +1000,7 @@ function CustomerDrawer({
         {p && (
           <footer className="ct-drawer-foot us-drawer-foot">
             <button className="btn-primary" disabled={!canEdit} onClick={() => onAdjust(asRow)}>
-              ☕ Yaprak / kahve
+              {itemText("{urun.emoji} Yaprak / {urun}")}
             </button>
             <button className="btn-secondary" disabled={!canEdit || !p.is_active} onClick={() => onCoupon(asRow)}>
               🎟️ Kupon
@@ -1069,13 +1071,13 @@ function FreeCoffeeModal({ user, stampGoal, onClose, onSet }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>Bedava Kahve</h3>
+          <h3>{itemText("Bedava {Urun}")}</h3>
           <button className="modal-x" onClick={onClose}>
             ✕
           </button>
         </div>
         <p className="modal-sub">
-          <b>{name}</b> kullanıcısının bedava kahve hakkını ve yaprağını ayarla.
+          <b>{name}</b> kullanıcısının bedava {itemText("{urun}")} hakkını ve yaprağını ayarla.
           Değişiklik hareket geçmişine ve denetim kaydına yazılır.
         </p>
 
@@ -1197,7 +1199,7 @@ function FreeCoffeeModal({ user, stampGoal, onClose, onSet }) {
               </button>
             </div>
             {stampDelta > 0 && (
-              <span className="field-hint">Kart dolarsa yapraklar ücretsiz kahveye döner.</span>
+              <span className="field-hint">{itemText("Kart dolarsa yapraklar ücretsiz {urun.dat} döner.")}</span>
             )}
           </div>
 
@@ -1211,7 +1213,7 @@ function FreeCoffeeModal({ user, stampGoal, onClose, onSet }) {
               onChange={(e) => setNote(e.target.value)}
             />
             <span className="field-hint">
-              Pozitif kahvede müşteriye bildirim metni olarak da gider.
+              {itemText("Pozitif {urun.loc} müşteriye bildirim metni olarak da gider.")}
             </span>
           </div>
         </div>

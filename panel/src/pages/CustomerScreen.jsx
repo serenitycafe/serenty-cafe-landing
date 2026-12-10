@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import QRCode from "qrcode";
 import { STAMP_GOAL } from "../lib/supabase";
+import { useLoyaltyItem } from "../lib/loyaltyItem";
 
 // Müşteri ekranı (2. monitör) — SADECE QR + kısa metin.
 // Token'ı ana kasa penceresinden alır:
@@ -30,6 +31,8 @@ function cleanResult(r) {
 }
 
 export default function CustomerScreen() {
+  // Ödül ürünü (loyalty.item, herkese açık ayar) — 2. monitör oturumsuz da okur.
+  const item = useLoyaltyItem();
   const canvasRef = useRef(null);
   const [token, setToken] = useState(null);
   // Bu QR kaç yaprak verecek (kasa girdi). 1 ise ekstra bir şey yazılmıyor.
@@ -173,17 +176,17 @@ export default function CustomerScreen() {
           {result.coupon &&<div className="cr-discount">{result.coupon}</div>}
           <div className="cr-msg">
             {result.freeUsed
-              ? "Bu kahve bizden ☕"
+              ? `Bu ${item.name} bizden ${item.emoji}`
               : result.coupon
               ? "Kuponun kullanıldı — afiyet olsun!"
               : result.earnedFree
-              ? "Kartın doldu! Sonraki kahven bizden 🎉"
+              ? `Kartın doldu! Sonraki ${item.poss2} bizden 🎉`
               : `${
                   result.count > 1 ? result.count + " yaprak" : "Yaprağın"
                 } eklendi • ${result.stamps ?? 0}/${stampsPerCard} yaprak`}
           </div>
           {result.freeRemaining > 0 && !result.earnedFree && (
-            <div className="cr-free">🎁 {result.freeRemaining} ücretsiz kahve hakkın var</div>
+            <div className="cr-free">🎁 {result.freeRemaining} ücretsiz {item.name} hakkın var</div>
           )}
         </div>
       )}
@@ -204,7 +207,7 @@ export default function CustomerScreen() {
         </div>
         {/* Çoklu alımda müşteri kaç yaprak alacağını OKUTMADAN ÖNCE görsün. */}
         {token && count > 1 && (
-          <div className="cust-count">{count} kahve · {count} yaprak</div>
+          <div className="cust-count">{count} {item.name} · {count} yaprak</div>
         )}
       </div>
     </div>

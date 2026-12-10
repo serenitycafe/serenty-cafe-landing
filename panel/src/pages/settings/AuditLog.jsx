@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { fetchProfileNames, useAsync, useDebounced } from "../../lib/hooks";
 import { dayEndIso, dayStartIso, fmtDateTime, todayYmd, ymdAdd } from "../../lib/format";
+import { itemText } from "../../lib/loyaltyItem";
 
 // Ayarlar → Denetim Kaydı (Serenity ek modülü: audit → admin_audit_log).
 // Koordinat'ın tablo / filtre çubuğu / sayfalama diliyle.
@@ -11,7 +12,7 @@ const ACTION_LABELS = {
   insert: "Ekleme",
   update: "Güncelleme",
   delete: "Silme",
-  adjust_loyalty: "Yaprak / kahve düzeltme",
+  get adjust_loyalty() { return itemText("Yaprak / {urun} düzeltme"); },
   give_coupon: "Kupon tanımlama",
   user_activate: "Hesap aktifleştirme",
   user_deactivate: "Hesap pasifleştirme",
@@ -19,7 +20,7 @@ const ACTION_LABELS = {
   set_permissions: "Yetki değişikliği",
   feedback_reply: "Görüş yanıtı",
   staff_add_stamps: "Üye numarasıyla yaprak",
-  staff_redeem_reward: "Üye numarasıyla ücretsiz kahve",
+  get staff_redeem_reward() { return itemText("Üye numarasıyla ücretsiz {urun}"); },
   staff_use_coupon: "Kupon kullandırma",
   award_game_winners: "Oyun ödülleri",
   panel_user_create: "Panel kullanıcısı oluşturma",

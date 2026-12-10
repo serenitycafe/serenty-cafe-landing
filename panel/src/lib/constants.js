@@ -1,13 +1,16 @@
 // Etiketler ve sabit listeler (veritabanı CHECK kısıtlarıyla uyumlu).
+// Sadakat ödül ürününden ("kahve") söz eden etiketler getter + itemText ile yazılır:
+// ürün Ayarlar › Sadakat › Ödül ürünü'nden değişir (lib/loyaltyItem.js).
+import { getLoyaltyItem, itemText } from "./loyaltyItem";
 
 // loyalty_events.kind
 export const EVENT_KINDS = {
   purchase: { label: "Yaprak (alışveriş)", icon: "🍃" },
   reward_earned: { label: "Kart doldu", icon: "🎉" },
-  reward_redeemed: { label: "Ücretsiz kahve kullandı", icon: "☕" },
-  reward_refund: { label: "Ücretsiz kahve iadesi", icon: "↩️" },
-  gift_sent: { label: "Kahve hediye etti", icon: "🎁" },
-  gift_received: { label: "Kahve hediyesi aldı", icon: "🎁" },
+  reward_redeemed: { get label() { return itemText("Ücretsiz {urun} kullandı"); }, get icon() { return getLoyaltyItem().emoji; } },
+  reward_refund: { get label() { return itemText("Ücretsiz {urun} iadesi"); }, icon: "↩️" },
+  gift_sent: { get label() { return itemText("{Urun} hediye etti"); }, icon: "🎁" },
+  gift_received: { get label() { return itemText("{Urun} hediyesi aldı"); }, icon: "🎁" },
   referral: { label: "Davet ödülü", icon: "🤝" },
   game_prize: { label: "Oyun ödülü", icon: "🏆" },
   wheel_won: { label: "Çarktan kupon", icon: "🎡" },
@@ -22,7 +25,7 @@ export const eventKind = (k) => EVENT_KINDS[k] || { label: k || "—", icon: "�
 export const ACTIVITY_FILTERS = [
   { key: "all", label: "Tümü" },
   { key: "purchase", label: "Yaprak" },
-  { key: "reward_redeemed", label: "Ücretsiz kahve" },
+  { key: "reward_redeemed", get label() { return itemText("Ücretsiz {urun}"); } },
   { key: "coupon_used", label: "Kupon kullanımı" },
   { key: "gift", label: "Hediye" },
   { key: "reward_earned", label: "Kart doldu" },
@@ -37,7 +40,7 @@ export const CUSTOMER_FILTERS = [
   { key: "all", label: "Tümü" },
   { key: "active", label: "Son 30 günde gelen" },
   { key: "inactive_14", label: "14+ gündür gelmeyen" },
-  { key: "reward", label: "Ücretsiz kahvesi olan" },
+  { key: "reward", get label() { return itemText("Ücretsiz {urun.poss3} olan"); } },
   { key: "new_7", label: "Son 7 günde katılan" },
   { key: "birthday", label: "Bu ay doğum günü" },
   { key: "marketing", label: "Pazarlama izni veren" },
@@ -46,7 +49,7 @@ export const CUSTOMER_FILTERS = [
 ];
 export const CUSTOMER_SORTS = [
   { key: "recent", label: "En yeni" },
-  { key: "coffee", label: "En çok kahve" },
+  { key: "coffee", get label() { return itemText("En çok {urun}"); } },
   { key: "stamps", label: "En çok yaprak" },
   { key: "last_purchase", label: "Son alışveriş" },
   { key: "name", label: "İsim (A–Z)" },
@@ -54,12 +57,12 @@ export const CUSTOMER_SORTS = [
 
 // achievements.metric
 export const ACHIEVEMENT_METRICS = {
-  total_coffee: "Toplam kahve",
-  rewards_redeemed: "Kullanılan ücretsiz kahve",
-  gifts_sent: "Hediye edilen kahve",
+  get total_coffee() { return itemText("Toplam {urun}"); },
+  get rewards_redeemed() { return itemText("Kullanılan ücretsiz {urun}"); },
+  get gifts_sent() { return itemText("Hediye edilen {urun}"); },
   invites: "Ödüllenen davet",
-  morning_coffee: "09:00 öncesi kahve",
-  night_coffee: "23:00 sonrası kahve",
+  get morning_coffee() { return itemText("09:00 öncesi {urun}"); },
+  get night_coffee() { return itemText("23:00 sonrası {urun}"); },
   game_top3: "Oyunda ilk 3",
   game_days: "Oyun oynanan gün",
   wheel_spins: "Çark çevirme",
@@ -77,7 +80,7 @@ export const FEEDBACK_STATUS = {
 // notifications.type
 export const NOTIF_TYPES = {
   campaign: { label: "Kampanya", hint: "Ticari ileti — push yalnız pazarlama izni verenlere gider." },
-  loyalty: { label: "Sadakat", hint: "Yaprak, ücretsiz kahve, kupon gibi hizmet bildirimi." },
+  loyalty: { label: "Sadakat", get hint() { return itemText("Yaprak, ücretsiz {urun}, kupon gibi hizmet bildirimi."); } },
   game: { label: "Oyun", hint: "Oyun ve liderlik tablosu duyurusu." },
   system: { label: "Sistem", hint: "Hizmet / bilgilendirme (güncelleme, çalışma saati…)." },
 };
@@ -95,7 +98,7 @@ export const DEEP_LINKS = [
   { href: "", label: "Bağlantı yok (bildirim kutusu)" },
   { href: "/wheel", label: "Günün Çarkı" },
   { href: "/rewards", label: "Ödüllerim / Huzur Kartı" },
-  { href: "/history", label: "Kahve geçmişi" },
+  { href: "/history", get label() { return itemText("{Urun} geçmişi"); } },
   { href: "/games", label: "Oyunlar" },
   { href: "/menu", label: "Menü" },
   { href: "/notifications", label: "Bildirimler" },

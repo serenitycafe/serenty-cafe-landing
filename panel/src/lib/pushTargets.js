@@ -21,15 +21,17 @@
 
 // param: ek bilgi isteyen hedefler → { kind: "record", table, labelField, label }
 // (kampanya / ürün / oyun / yazı kaydı seçilir; yol = prefix + kayıt id'si).
+import { itemText } from "./loyaltyItem";
+
 export const PUSH_TARGETS = [
   { key: "detail", label: "Bildirim detayı (varsayılan · Bildirimler ekranı)", path: "" },
   { key: "home", label: "Ana sayfa", path: "/" },
   { key: "card", label: "Dijital müdavim kartı (Huzur Kartı)", path: "/card" },
   { key: "qr", label: "QR kodum (kasada okutulacak)", path: "/qr" },
-  { key: "scan", label: "QR okut (yaprak / ücretsiz kahve)", path: "/scan" },
-  { key: "rewards", label: "Ödüllerim (ücretsiz kahveler, kuponlar)", path: "/rewards" },
-  { key: "history", label: "Kahve geçmişi", path: "/history" },
-  { key: "gift", label: "Kahve hediye et", path: "/gift" },
+  { key: "scan", get label() { return itemText("QR okut (yaprak / ücretsiz {urun})"); }, path: "/scan" },
+  { key: "rewards", get label() { return itemText("Ödüllerim (ücretsiz {urun.plural}, kuponlar)"); }, path: "/rewards" },
+  { key: "history", get label() { return itemText("{Urun} geçmişi"); }, path: "/history" },
+  { key: "gift", get label() { return itemText("{Urun} hediye et"); }, path: "/gift" },
   { key: "menu", label: "Menü", path: "/menu" },
   {
     key: "product",

@@ -187,6 +187,15 @@ export function getLoyaltyItem() {
   return current;
 }
 
+/**
+ * Sabit listeler / mesajlar için: şablonu o anki ürünle doldurur.
+ * Getter içinde kullan (`get label() { return itemText("Ücretsiz {urun}") }`) — böylece
+ * ürün yüklenince/değişince bir sonraki çizimde yeni ad görünür.
+ */
+export function itemText(template) {
+  return fillItem(template, current);
+}
+
 const subscribe = (fn) => {
   listeners.add(fn);
   return () => listeners.delete(fn);

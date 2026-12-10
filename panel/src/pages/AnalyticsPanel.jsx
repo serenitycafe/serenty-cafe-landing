@@ -13,6 +13,7 @@ import AcquisitionInsights from "../components/AcquisitionInsights.jsx";
 import BlogInsights from "../components/BlogInsights.jsx";
 import { useFalStats } from "../lib/useFalStats";
 import "../styles/AnalyticsPanel.css";
+import { useLoyaltyItem } from "../lib/loyaltyItem";
 
 // =============================================================================
 // Analiz — işletmenin nabzı, tek bakışta (Koordinat Analiz sayfasının birebiri)
@@ -298,6 +299,7 @@ async function fetchOpens(fromIso, toIso) {
 const ok = (r) => (!r || r.error ? null : r.data);
 
 export default function AnalyticsPanel() {
+  const item = useLoyaltyItem();
   const toast = useToast();
   const access = usePanelAccess();
   const canAnalytics = can(access, "analytics");
@@ -441,16 +443,16 @@ export default function AnalyticsPanel() {
   // Dört ana sayı. Yalnız günün özeti yetkisinde değerler dashboard_overview'dan gelir.
   const kpis = canAnalytics
     ? [
-        { key: "stamps", label: "Satılan kahve", hint: "verilen yaprak" },
+        { key: "stamps", label: `Satılan ${item.name}`, hint: "verilen yaprak" },
         { key: "buyers", label: "Gelen müşteri", hint: "farklı kişi" },
         { key: "new_users", label: "Yeni üye", hint: "uygulamaya kaydolan" },
-        { key: "rewards_redeemed", label: "Ücretsiz kahve", hint: "kullanılan ikram" },
+        { key: "rewards_redeemed", label: `Ücretsiz ${item.name}`, hint: "kullanılan ikram" },
       ].map((k) => ({ ...k, value: s[k.key], prev: p ? p[k.key] ?? 0 : null }))
     : [
-        { key: "stamps", label: "Satılan kahve", hint: "bugün verilen yaprak", value: today.stamps },
+        { key: "stamps", label: `Satılan ${item.name}`, hint: "bugün verilen yaprak", value: today.stamps },
         { key: "customers", label: "Gelen müşteri", hint: "bugün, farklı kişi", value: today.customers },
         { key: "new_users", label: "Yeni üye", hint: "bugün kaydolan", value: today.new_users },
-        { key: "redemptions", label: "Ücretsiz kahve", hint: "bugün kullanılan", value: today.redemptions },
+        { key: "redemptions", label: `Ücretsiz ${item.name}`, hint: "bugün kullanılan", value: today.redemptions },
       ].map((k) => ({ ...k, prev: null }));
 
   const usage = [
@@ -458,7 +460,7 @@ export default function AnalyticsPanel() {
     { icon: "🔮", label: "Fal baktıran", value: fal.cur?.fal_readers, prev: fal.prev?.fal_readers, unit: "kişi" },
     { icon: "🎡", label: "Çark çevirme", value: s.spins, prev: p?.spins, unit: "kez" },
     { icon: "🎟️", label: "Kullanılan kupon", value: s.coupons_used, prev: p?.coupons_used, unit: "kupon" },
-    { icon: "🎁", label: "Kahve hediyesi", value: s.gifts, prev: p?.gifts, unit: "kahve" },
+    { icon: "🎁", label: `${item.Name} hediyesi`, value: s.gifts, prev: p?.gifts, unit: item.name },
     { icon: "🤝", label: "Ödüllenen davet", value: s.referrals, prev: p?.referrals, unit: "kişi" },
     {
       icon: "💬",
@@ -481,7 +483,7 @@ export default function AnalyticsPanel() {
         order: i < 0 ? (t.tier === "none" ? -1 : 99) : i,
         name: t.tier === "none" ? "Seviyesiz" : meta?.name || t.tier,
         emoji: t.tier === "none" ? "·" : TIER_EMOJI[meta?.icon] || "🍃",
-        hint: meta ? `${meta.min_coffee}+ kahve` : "",
+        hint: meta ? `${meta.min_coffee}+ ${item.name}` : "",
         users: Number(t.users) || 0,
       };
     });
@@ -489,7 +491,7 @@ export default function AnalyticsPanel() {
     return rows
       .map((r) => ({ ...r, share: total ? Math.round((r.users / total) * 100) : 0 }))
       .sort((a, b) => a.order - b.order);
-  }, [data]);
+  }, [data, item]);
   const maxTier = tierRows.reduce((m, r) => Math.max(m, r.users), 0);
 
   // Oyun başına tur + oyuncu (seçili dönemin ayı). Oynanmamış oyunlar da 0 ile listelenir.
@@ -526,10 +528,10 @@ export default function AnalyticsPanel() {
     const rows = data.series.filter((r) => String(r.day) >= trKey(data.range.from, "day") && String(r.day) <= trKey(data.range.to - 1, "day"));
     downloadCsv(`serenity-analiz-${trKey(data.range.from, "day")}_${trKey(data.range.to - 1, "day")}.csv`, rows, [
       { label: "Gün", key: "day" },
-      { label: "Satılan kahve (yaprak)", key: "stamps" },
+      { label: `Satılan ${item.name} (yaprak)`, key: "stamps" },
       { label: "Gelen müşteri", key: "buyers" },
       { label: "Yeni üye", key: "new_users" },
-      { label: "Ücretsiz kahve", key: "redemptions" },
+      { label: `Ücretsiz ${item.name}`, key: "redemptions" },
       { label: "Çark çevirme", key: "spins" },
       { label: "Kupon kullanımı", key: "coupons_used" },
     ]);
@@ -703,7 +705,7 @@ export default function AnalyticsPanel() {
                 <div className="chart-bars">
                   {bars.map((b, i) => (
                     <div className={"chart-col" + (b.future ? " an-future" : "")} key={b.key}>
-                      <div className="chart-stack" title={`${b.title}: ${fmt(b.value)} kahve`}>
+                      <div className="chart-stack" title={`${b.title}: ${fmt(b.value)} ${item.name}`}>
                         <div
                           className="chart-bar scans an-bar"
                           style={{ height: `${(b.value / maxBar) * 100}%` }}
@@ -748,7 +750,7 @@ export default function AnalyticsPanel() {
                       <span className="an-li-name" title={u.member_code ? `#${u.member_code}` : undefined}>
                         {u.name || "İsimsiz"}
                       </span>
-                      <b className="an-li-val">{fmt(u.stamps)} kahve</b>
+                      <b className="an-li-val">{fmt(u.stamps)} {item.name}</b>
                     </div>
                   ))}
                 </div>
@@ -794,7 +796,7 @@ export default function AnalyticsPanel() {
                   <div className="chart-bars">
                     {hourBars.map((b) => (
                       <div className="chart-col" key={b.key}>
-                        <div className="chart-stack" title={`${b.title}: ${fmt(b.value)} kahve`}>
+                        <div className="chart-stack" title={`${b.title}: ${fmt(b.value)} ${item.name}`}>
                           <div className="chart-bar scans an-bar" style={{ height: `${(b.value / maxHour) * 100}%` }} />
                         </div>
                         <div className="chart-xlabel">{b.label}</div>
@@ -986,8 +988,8 @@ export default function AnalyticsPanel() {
                   <b className={"an-li-val" + (totals.open_feedback > 0 ? " an-warn" : "")}>{fmt(totals.open_feedback)}</b>
                 </div>
                 <div className="an-li">
-                  <span className="an-li-rank">☕</span>
-                  <span className="an-li-name">Kullanılmamış ücretsiz kahve</span>
+                  <span className="an-li-rank">{item.emoji}</span>
+                  <span className="an-li-name">Kullanılmamış ücretsiz {item.name}</span>
                   <b className="an-li-val">{fmt(totals.open_rewards)}</b>
                 </div>
                 <div className="an-li">

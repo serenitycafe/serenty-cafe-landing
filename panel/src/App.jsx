@@ -4,6 +4,7 @@ import { supabase, setWriteAllowed, supabaseConfigured } from "./lib/supabase";
 import {
   PANEL_MODULES, PanelAccessContext, can, fetchPanelAccess, firstAllowedPath,
 } from "./lib/panelAccess";
+import { loadLoyaltyItem, useLoyaltyItem } from "./lib/loyaltyItem";
 import Sidebar from "./components/Sidebar.jsx";
 import { ToastProvider } from "./components/Toast.jsx";
 
@@ -90,6 +91,9 @@ export default function App() {
   // { role: "admin" | "staff", perms } — bkz. lib/panelAccess.js
   const [access, setAccess] = useState(null);
   const location = useLocation();
+  // Sadakat ödül ürünü (loyalty.item): tüm ağaç bunu okur; değişince sabit
+  // listelerdeki (getter'lı) etiketler de yeniden çizilsin diye en üstte dinlenir.
+  useLoyaltyItem();
 
   // Müşteri ekranı (2. monitör) — oturum/sidebar gerektirmez. Yalnızca ana
   // pencereden postMessage ile gelen token'ı QR olarak gösterir.
@@ -99,6 +103,7 @@ export default function App() {
   const check = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
     const next = data?.session ? await fetchPanelAccess() : null;
+    if (next) loadLoyaltyItem();
     // Aynı yetki tekrar gelince tüm ağaç boşuna yeniden çizilmesin.
     setAccess((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     if (!next) setWriteAllowed(true);

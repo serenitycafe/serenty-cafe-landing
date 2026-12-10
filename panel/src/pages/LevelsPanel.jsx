@@ -6,6 +6,7 @@ import { ACHIEVEMENT_METRICS } from "../lib/constants";
 import { useCan } from "../lib/panelAccess";
 import { useToast } from "../components/Toast.jsx";
 import "../styles/LevelsPanel.css";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
 
 // Uygulamadaki ikon adları (Lucide / eski MaterialCommunity adları — uygulama
 // ikisini de çözer). Emoji yalnız panelde önizleme içindir.
@@ -107,6 +108,7 @@ async function syncTable(table, original, next, fields) {
 }
 
 export default function LevelsPanel() {
+  const item = useLoyaltyItem();
   const canEdit = useCan("loyalty", true);
   const [tiers, setTiers] = useState([]);
   const [badges, setBadges] = useState([]);
@@ -219,7 +221,7 @@ export default function LevelsPanel() {
     // Eşik benzersizliği (sunucu: aktif seviyelerde min_coffee benzersiz)
     const thrs = active.map((t) => t.min_coffee);
     if (new Set(thrs).size !== thrs.length) {
-      toast.error("İki aktif seviye aynı kahve eşiğine sahip olamaz.");
+      toast.error(itemText("İki aktif seviye aynı {urun} eşiğine sahip olamaz."));
       return;
     }
     cleanTiers.sort((a, b) => a.min_coffee - b.min_coffee);
@@ -293,8 +295,8 @@ export default function LevelsPanel() {
             {dirty && <span className="dirty-dot" title="Kaydedilmemiş değişiklik" />}
           </h1>
           <p className="page-sub">
-            Üyelik seviyelerini tanımla: ad, kahve eşiği, ayrıcalık ve ikon. Yeni seviye ekleyebilirsin
-            (ör. 150 kahve için üst seviye). Rozetler uygulamada profilde görünür.
+            Üyelik seviyelerini tanımla: ad, {item.name} eşiği, ayrıcalık ve ikon. Yeni seviye ekleyebilirsin
+            (ör. 150 {item.name} için üst seviye). Rozetler uygulamada profilde görünür.
           </p>
         </div>
         {canEdit && (
@@ -333,7 +335,7 @@ export default function LevelsPanel() {
                   <span className={"tier-step-badge " + colorOf(t._key)}>{iconEmoji(t.icon)}</span>
                   <b>{t.name || "Seviye"}</b>
                   <span className="tier-step-meta">
-                    {`${Number(t.min_coffee) || 0}+ kahve`}
+                    {`${Number(t.min_coffee) || 0}+ ${item.name}`}
                     {t.is_active === false ? " · pasif" : ""}
                   </span>
                   {t.perk ? <span className="tier-step-meta lv-perk" title={t.perk}>· {t.perk}</span> : null}
@@ -358,7 +360,7 @@ export default function LevelsPanel() {
               </div>
 
               <div className="field">
-                <label>Kahve eşiği (≥)</label>
+                <label>{item.Name} eşiği (≥)</label>
                 <input
                   type="number"
                   min={0}
@@ -373,7 +375,7 @@ export default function LevelsPanel() {
                 <input
                   value={t.perk || ""}
                   maxLength={120}
-                  placeholder="ör. Doğum gününde tatlı + kahve"
+                  placeholder={`ör. Doğum gününde tatlı + ${item.name}`}
                   disabled={!canEdit}
                   onChange={(e) => patchTier(i, "perk", e.target.value)}
                 />
@@ -416,7 +418,7 @@ export default function LevelsPanel() {
           )}
 
           <p className="hint">
-            Bir müşterinin seviyesi, toplam kahve sayısı ≥ eşik olan en yüksek aktif seviyedir. Ayrıcalık
+            Bir müşterinin seviyesi, toplam {item.name} sayısı ≥ eşik olan en yüksek aktif seviyedir. Ayrıcalık
             metni uygulamada seviye kutusunda görünür. En düşük seviyenin eşiği <b>0</b> olmalı (herkes bir
             seviyeye girsin). Huzur Kartı kuralları Ayarlar → Sadakat &amp; Kampanya'da.
           </p>
@@ -507,7 +509,7 @@ export default function LevelsPanel() {
                 <input
                   value={b.description || ""}
                   maxLength={120}
-                  placeholder="ör. 09:00'dan önce 5 kahve"
+                  placeholder={`ör. 09:00'dan önce 5 ${item.name}`}
                   disabled={!canEdit}
                   onChange={(e) => patchBadge(i, "description", e.target.value)}
                 />
@@ -528,7 +530,7 @@ export default function LevelsPanel() {
           )}
 
           <p className="hint">
-            Rozet, müşterinin seçilen ölçütteki sayısı hedefe ulaşınca kazanılır (ör. "Toplam kahve ≥ 10").
+            Rozet, müşterinin seçilen ölçütteki sayısı hedefe ulaşınca kazanılır (ör. "Toplam {item.name} ≥ 10").
             Değişiklikler sayfanın üstündeki <b>Kaydet</b> ile seviyelerle birlikte kaydedilir.
           </p>
         </>

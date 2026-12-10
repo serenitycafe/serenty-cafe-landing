@@ -5,6 +5,7 @@ import { useToast } from "../../components/Toast.jsx";
 import { can, usePanelAccess } from "../../lib/panelAccess";
 import { LEGACY, LIMITS, loyaltySummary } from "../../lib/loyalty";
 import { clampInt, LoadState, NumBox, ReadOnlyNote, SaveButton, ToggleRow, useSettingsForm } from "./shared.jsx";
+import { useLoyaltyItem } from "../../lib/loyaltyItem";
 
 // Ayarlar → Sadakat & Kampanya › Sadakat / Doğum Günü (Koordinat SettingsPanel birebir).
 //
@@ -16,8 +17,8 @@ import { clampInt, LoadState, NumBox, ReadOnlyNote, SaveButton, ToggleRow, useSe
 const RULE_KEYS = ["loyalty.stamp_goal", "loyalty.free_per_card"];
 
 const LOYALTY_FIELDS = [
-  { key: "loyalty.stamp_goal", def: LEGACY.stampsPerCard, int: LIMITS.stampsPerCard, description: "Ücretsiz kahve için yaprak" },
-  { key: "loyalty.free_per_card", def: LEGACY.freePerCard, int: LIMITS.freePerCard, description: "Kart dolunca verilecek ücretsiz kahve" },
+  { key: "loyalty.stamp_goal", def: LEGACY.stampsPerCard, int: LIMITS.stampsPerCard, description: "Ücretsiz ödül ürünü için yaprak" },
+  { key: "loyalty.free_per_card", def: LEGACY.freePerCard, int: LIMITS.freePerCard, description: "Kart dolunca verilecek ücretsiz ödül ürünü" },
   { key: "loyalty.welcome_stamps", def: LEGACY.welcomeStamps, int: LIMITS.welcomeStamps, description: "Yeni üyeye hoş geldin yaprağı" },
   { key: "referral.reward_stamps", def: LEGACY.referralStamps, int: LIMITS.referralStamps, description: "Davet ödülü (yaprak, iki tarafa)" },
   { key: "referral.max_stamps", def: LEGACY.referralMaxStamps, int: LIMITS.referralMaxStamps, description: "Davetlerden kazanılabilecek toplam yaprak (0 = sınırsız)" },
@@ -25,13 +26,15 @@ const LOYALTY_FIELDS = [
   { key: "loyalty.max_stamps_per_qr", def: LEGACY.maxCoffeesPerScan, int: LIMITS.maxStampsPerQr, is_public: false, description: "Tek QR ile en fazla yaprak" },
   { key: "loyalty.max_qr_per_day", def: LEGACY.maxQrPerDay, int: LIMITS.maxQrPerDay, is_public: false, description: "Müşteri başı günlük en fazla yaprak okutma" },
   { key: "loyalty.qr_ttl_seconds", def: LEGACY.qrTtlSeconds, int: LIMITS.qrTtlSeconds, is_public: false, description: "Kasa QR geçerlilik süresi (sn)" },
-  { key: "gift.enabled", def: LEGACY.giftEnabled, description: "Ücretsiz kahveyi arkadaşa hediye etme" },
+  { key: "gift.enabled", def: LEGACY.giftEnabled, description: "Ücretsiz ödül ürününü arkadaşa hediye etme" },
 ];
 
 const range = (l) => `${l.min}–${l.max}`;
 
 export function LoyaltySection() {
   const toast = useToast();
+  const item = useLoyaltyItem();
+  const u = item.name;
   const access = usePanelAccess();
   const f = useSettingsForm(LOYALTY_FIELDS);
   const d = f.draft;
@@ -89,7 +92,7 @@ export function LoyaltySection() {
     if (data?.changed) {
       toast.success(
         `${data.message} — ${data.users_updated} kullanıcı güncellendi` +
-          (data.free_coffees_granted ? `, ${data.free_coffees_granted} ücretsiz kahve tanımlandı` : ""),
+          (data.free_coffees_granted ? `, ${data.free_coffees_granted} ücretsiz ${u} tanımlandı` : ""),
       );
     } else {
       toast.success("Sadakat ayarı kaydedildi (yapraklar değişmedi)");
@@ -109,8 +112,8 @@ export function LoyaltySection() {
       return;
     }
     const ok = window.confirm(
-      `${v.stamps_per_card} kahvelik sürüme dönülecek.\n\n` +
-        `${dry.users_to_restore} kullanıcının yaprak ve ücretsiz kahve sayısı ` +
+      `${v.stamps_per_card} yapraklık sürüme dönülecek.\n\n` +
+        `${dry.users_to_restore} kullanıcının yaprak ve ücretsiz ${u} sayısı ` +
         `bu sürümdeki hâline yazılacak.\n` +
         (dry.users_gone > 0 ? `${dry.users_gone} kullanıcı artık yok (atlanacak).\n` : "") +
         `\nBu işlem de sürümlenir — geri alınabilir.`,
@@ -136,7 +139,7 @@ export function LoyaltySection() {
     return (
       <div className="loyalty-warn">
         <b>
-          Kahve sayısı {savedGoal} → {goal} değişecek.
+          {item.Name} sayısı {savedGoal} → {goal} değişecek.
         </b>{" "}
         Mevcut yapraklar şöyle dönüşür:
         <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
@@ -147,7 +150,7 @@ export function LoyaltySection() {
             return (
               <li key={n}>
                 {n}/{savedGoal} → {rest}/{goal}
-                {cards > 0 && <> + {cards * free} ücretsiz kahve</>}
+                {cards > 0 && <> + {cards * free} ücretsiz {u}</>}
               </li>
             );
           })}
@@ -174,8 +177,8 @@ export function LoyaltySection() {
         <div className="settings-subhead">Kart kuralı</div>
         <div className="loyalty-nums">
           <NumBox
-            label="Kaç kahve alınsın?"
-            hint={`Kartın dolması için gereken kahve (${range(LIMITS.stampsPerCard)})`}
+            label={`Kaç ${u} alınsın?`}
+            hint={`Kartın dolması için gereken ${u} (${range(LIMITS.stampsPerCard)})`}
             value={d["loyalty.stamp_goal"]}
             onChange={(v) => f.set("loyalty.stamp_goal", v)}
             min={LIMITS.stampsPerCard.min}
@@ -184,7 +187,7 @@ export function LoyaltySection() {
             disabled={lock("loyalty.stamp_goal") || !canRule}
           />
           <NumBox
-            label="Kaç kahve bedava?"
+            label={`Kaç ${u} bedava?`}
             hint={`Kart dolunca verilecek ikram (${range(LIMITS.freePerCard)})`}
             value={d["loyalty.free_per_card"]}
             onChange={(v) => f.set("loyalty.free_per_card", v)}
@@ -210,7 +213,7 @@ export function LoyaltySection() {
         <div className="loyalty-nums">
           <NumBox
             label="Davet ödülü (yaprak)"
-            hint={`Davet edilen kişi İLK KAHVESİNİ aldığında verilir (${LIMITS.referralStamps.min} = kapalı)`}
+            hint={`Davet edilen kişi İLK ${item.acc} aldığında verilir (${LIMITS.referralStamps.min} = kapalı)`}
             value={d["referral.reward_stamps"]}
             onChange={(v) => f.set("referral.reward_stamps", v)}
             min={LIMITS.referralStamps.min}
@@ -243,14 +246,14 @@ export function LoyaltySection() {
         {/* CANLI ÖZET — kuralın müşteriye nasıl görüneceği. */}
         <div className="loyalty-preview">
           <span className="lp-badge">Kural</span>
-          <b>{loyaltySummary(goal, free)}</b>
+          <b>{loyaltySummary(goal, free, item)}</b>
         </div>
 
         <div className="settings-subhead">Kasa QR sınırları</div>
         <div className="loyalty-nums">
           <NumBox
             label="Tek okutmada en fazla yaprak"
-            hint={`Kasada “kahve adedi” üst sınırı — 1 = çoklu okutma kapalı (${range(LIMITS.maxStampsPerQr)})`}
+            hint={`Kasada “${u} adedi” üst sınırı — 1 = çoklu okutma kapalı (${range(LIMITS.maxStampsPerQr)})`}
             value={d["loyalty.max_stamps_per_qr"]}
             onChange={(v) => f.set("loyalty.max_stamps_per_qr", v)}
             min={LIMITS.maxStampsPerQr.min}
@@ -281,8 +284,8 @@ export function LoyaltySection() {
         </div>
 
         <ToggleRow
-          label="Kahve hediye etme"
-          desc="Müşteri ücretsiz kahvesini üye numarasıyla bir arkadaşının kartına gönderebilir"
+          label={`${item.Name} hediye etme`}
+          desc={`Müşteri ücretsiz ${u} hakkını üye numarasıyla bir arkadaşının kartına gönderebilir`}
           checked={d["gift.enabled"] !== false}
           onChange={(v) => f.set("gift.enabled", v)}
           disabled={lock("gift.enabled")}
@@ -290,8 +293,8 @@ export function LoyaltySection() {
 
         {/* ⚠️ TOPLU VERİ DEĞİŞİKLİĞİ UYARISI — dönüşüm kayıplıdır, geri dönüş sürüm geçmişinden. */}
         <p className="hint" style={{ borderLeft: "3px solid var(--accent)", paddingLeft: 10 }}>
-          <b>Yapraklar otomatik dönüştürülür — bu işlem kayıplıdır.</b> Kahve sayısını değiştirirseniz mevcut yapraklar
-          oranı korunarak yeniden hesaplanır, küsurat müşteri lehine yukarı yuvarlanır ve dolan kartlar ücretsiz kahveye
+          <b>Yapraklar otomatik dönüştürülür — bu işlem kayıplıdır.</b> {item.Name} sayısını değiştirirseniz mevcut yapraklar
+          oranı korunarak yeniden hesaplanır, küsurat müşteri lehine yukarı yuvarlanır ve dolan kartlar ücretsiz {item.dat}{" "}
           çevrilir. <b>Eşiği eski değerine döndürmek yaprakları geri getirmez</b> — ikinci bir dönüşüm yapar. Geri almak
           için aşağıdaki <b>sürüm geçmişini</b> kullanın.
         </p>
@@ -303,16 +306,16 @@ export function LoyaltySection() {
           <div style={{ marginTop: 18 }}>
             <h3 style={{ fontSize: 15, margin: "0 0 4px" }}>Sürüm geçmişi</h3>
             <p className="hint" style={{ marginTop: 0 }}>
-              Her kahve sayısı değişikliğinden <b>önceki</b> durum saklanır. Bir sürüme dönmek, o andaki yaprak ve
-              ücretsiz kahve sayılarını aynen geri yazar.
+              Her {u} sayısı değişikliğinden <b>önceki</b> durum saklanır. Bir sürüme dönmek, o andaki yaprak ve
+              ücretsiz {u} sayılarını aynen geri yazar.
             </p>
             <ul className="loyalty-versions">
               {versions.map((v) => (
                 <li key={v.id} className="loyalty-version-row">
                   <div className="loyalty-version-info">
                     <b>
-                      {v.stamps_per_card} kahve = {v.free_per_card} bedava
-                      {v.next_stamps_per_card != null && <> → {v.next_stamps_per_card} kahve</>}
+                      {v.stamps_per_card} {u} = {v.free_per_card} bedava
+                      {v.next_stamps_per_card != null && <> → {v.next_stamps_per_card} {u}</>}
                     </b>
                     <span className="hint">
                       {new Date(v.created_at).toLocaleString("tr-TR")} · {v.snapshot_rows} kullanıcı
@@ -439,7 +442,7 @@ const BIRTHDAY_LIMITS = {
 const birthdayFields = (legacyOn) => [
   { key: "birthday.enabled", def: legacyOn, description: "Doğum günü pastası ikramı" },
   { key: "birthday.min_account_age_days", def: 30, int: BIRTHDAY_LIMITS.minAccountAgeDays, description: "Doğum günü ikramı: en az hesap yaşı (gün)" },
-  { key: "birthday.min_total_coffees", def: 3, int: BIRTHDAY_LIMITS.minTotalCoffees, description: "Doğum günü ikramı: en az toplam kahve" },
+  { key: "birthday.min_total_coffees", def: 3, int: BIRTHDAY_LIMITS.minTotalCoffees, description: "Doğum günü ikramı: en az toplam alışveriş (yaprak)" },
 ];
 
 export function BirthdaySection() {
@@ -450,6 +453,7 @@ export function BirthdaySection() {
 }
 
 function BirthdayForm({ legacyOn }) {
+  const item = useLoyaltyItem();
   const [fields] = useState(() => birthdayFields(legacyOn));
   const f = useSettingsForm(fields);
   if (f.loading || f.error) return <LoadState form={f} height={300} />;
@@ -523,7 +527,7 @@ function BirthdayForm({ legacyOn }) {
           disabled={lock("birthday.min_account_age_days")}
         />
         <NumBox
-          label="En az kaç kahve alınmış olmalı?"
+          label={`En az kaç ${item.name} alınmış olmalı?`}
           hint={`Pastayı hak etmek için müşteri olmak gerekir (0–${BIRTHDAY_LIMITS.minTotalCoffees.max})`}
           value={d["birthday.min_total_coffees"]}
           onChange={(v) => f.set("birthday.min_total_coffees", v)}

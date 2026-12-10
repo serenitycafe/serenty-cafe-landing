@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { errText, rpc } from "../lib/api";
 import "../styles/CustomerRoles.css";
+import { itemText } from "../lib/loyaltyItem";
 
 // =============================================================================
 // Müşteri rolleri — Koordinat UsersPanel "Roller" kartı ve "Rol & Seviye" modalı.
@@ -53,7 +54,7 @@ export function useCustomerRoles(tiers) {
   // Seçenek listesi. Tablo rozeti, rol editörü ve modal bunu kullanır.
   const tierOptions = useMemo(
     () => [
-      { key: "", label: "Otomatik (kahveye göre)", emoji: "⚙️" },
+      { key: "", label: itemText("Otomatik ({urun.dat} göre)"), emoji: "⚙️" },
       ...(tiers || [])
         .filter((t) => t.is_active !== false)
         .map((t) => ({
@@ -83,7 +84,7 @@ export async function assignCustomerRole(userId, roleName, applyDefault, forcedT
     { unknown_role: "Tanımsız rol.", invalid_tier: "Geçersiz seviye.", not_found: "Kullanıcı bulunamadı." }
   );
   let msg = data?.message || "Kaydedildi";
-  if (data?.granted_free > 0) msg += ` (+${data.granted_free} bedava kahve)`;
+  if (data?.granted_free > 0) msg += ` (+${data.granted_free} ${itemText("bedava {urun}")})`;
   return msg;
 }
 
@@ -180,9 +181,9 @@ export function RolesManager({ roles, tierOptions, onChanged, toast, canEdit = t
         </div>
       </div>
       <p className="hint">
-        Rol atanınca role tanımlı varsayılan bedava kahve otomatik eklenir.
+        {itemText("Rol atanınca role tanımlı varsayılan bedava {urun} otomatik eklenir.")}
         Role bir <b>seviye</b> bağlarsan (Seviye İndirimleri sayfasındaki
-        indirim uygulanır), o rolü alan kullanıcı kahve sayısından bağımsız o
+        indirim uygulanır), o rolü alan kullanıcı {itemText("{urun}")} sayısından bağımsız o
         indirimi kazanır. Mevcut rolü düzenlemek için ✎ simgesine bas.
       </p>
 
@@ -200,7 +201,7 @@ export function RolesManager({ roles, tierOptions, onChanged, toast, canEdit = t
             />
           </div>
           <div className="field">
-            <label>Varsayılan bedava kahve</label>
+            <label>{itemText("Varsayılan bedava {urun}")}</label>
             <input type="number" min={0} max={20} value={free} onChange={(e) => setFree(e.target.value)} />
           </div>
           <div className="field">
@@ -235,7 +236,7 @@ export function RolesManager({ roles, tierOptions, onChanged, toast, canEdit = t
             >
               <span className="role-dot" style={{ background: r.color || "#B87333" }} />
               {r.name}
-              {r.default_free_coffees > 0 && <span className="role-free">+{r.default_free_coffees}☕</span>}
+              {r.default_free_coffees > 0 && <span className="role-free">+{r.default_free_coffees}{itemText("{urun.emoji}")}</span>}
               {r.tier && (
                 <span className="role-tier" title="Bu role bağlı seviye">
                   {tierOptions.find((t) => t.key === r.tier)?.emoji}{" "}
@@ -388,7 +389,7 @@ export function RoleModal({ user, displayName, roles, tierOptions, onClose, onSe
                 <span className="info-box-ic">✨</span>
                 <span>
                   Bu rol <b>{tierOf(selectedDef.tier)?.label || selectedDef.tier}</b> seviyesi verir — kullanıcı
-                  her okutmada bu seviyenin indirimini alır (kahve sayısından bağımsız).
+                  her okutmada bu seviyenin indirimini alır ({itemText("{urun}")} sayısından bağımsız).
                 </span>
               </div>
             )}
@@ -397,8 +398,8 @@ export function RoleModal({ user, displayName, roles, tierOptions, onClose, onSe
             {selected && (selectedDef?.default_free_coffees || 0) > 0 && (
               <label className="toggle-row toggle-inset">
                 <div className="toggle-info">
-                  <span className="toggle-label">Varsayılan bedava kahveyi ekle</span>
-                  <span className="toggle-desc">+{selectedDef.default_free_coffees} bedava kahve hakkı</span>
+                  <span className="toggle-label">{itemText("Varsayılan bedava {urun.acc} ekle")}</span>
+                  <span className="toggle-desc">+{selectedDef.default_free_coffees} {itemText("bedava {urun}")} hakkı</span>
                 </div>
                 <span className="switch">
                   <input type="checkbox" checked={applyDefault} onChange={(e) => setApplyDefault(e.target.checked)} />
@@ -418,7 +419,7 @@ export function RoleModal({ user, displayName, roles, tierOptions, onClose, onSe
             <div className="rm-grid rm-grid-tiers" role="radiogroup" aria-label="Kişiye özel seviye">
               {tierOptions.map((t) => {
                 const on = tier === t.key;
-                const sub = !t.key ? "Kahve sayısına göre" : t.discount > 0 ? `%${t.discount} indirim` : "İndirim yok";
+                const sub = !t.key ? itemText("{Urun} sayısına göre") : t.discount > 0 ? `%${t.discount} indirim` : "İndirim yok";
                 return (
                   <button
                     key={t.key || "auto"}

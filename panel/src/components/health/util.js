@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
+import { itemText } from "../../lib/loyaltyItem";
 import { useToast } from "../Toast.jsx";
 
 // =============================================================================
@@ -95,7 +96,7 @@ export const platLabel = (p) => (p ? PLATFORM[p] || p : "—");
 
 export const OPS = {
   qr_earn: "QR yaprak",
-  qr_redeem_free: "Ücretsiz kahve kullanımı",
+  get qr_redeem_free() { return itemText("Ücretsiz {urun} kullanımı"); },
   qr_coupon: "Çark kuponu kullanımı",
   gift_send: "Hediye gönderme",
   gift_lookup: "Hediye alıcı arama",

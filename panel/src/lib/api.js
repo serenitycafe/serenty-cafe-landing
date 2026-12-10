@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { itemText } from "./loyaltyItem";
 
 // =============================================================================
 // Sunucu çağrıları için ortak katman.
@@ -16,11 +17,11 @@ export const ERROR_TEXT = {
   invalid_stamps: "Geçersiz yaprak sayısı (1–10).",
   invalid_prize: "Çark dilimi bulunamadı.",
   not_found: "Kayıt bulunamadı.",
-  no_reward: "Müşterinin kullanılabilir ücretsiz kahvesi yok.",
+  get no_reward() { return itemText("Müşterinin kullanılabilir ücretsiz {urun.poss3} yok."); },
   coupon_not_found: "Kupon bulunamadı.",
   coupon_used: "Bu kupon daha önce kullanılmış.",
   coupon_expired: "Kuponun süresi dolmuş.",
-  too_large: "Düzeltme çok büyük (yaprak ±100, ücretsiz kahve ±20).",
+  get too_large() { return itemText("Düzeltme çok büyük (yaprak ±100, ücretsiz {urun} ±20)."); },
   note_required: "Açıklama notu zorunlu (en az 3 karakter).",
   self: "Bu işlemi kendi hesabına uygulayamazsın.",
   not_staff: "Modül yetkileri yalnız personel rolündeki hesaplara verilir.",

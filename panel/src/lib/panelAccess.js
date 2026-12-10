@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { supabase } from "./supabase";
+import { itemText } from "./loyaltyItem";
 
 // Panel modülleri — yetki verilebilen her alan bir modüldür.
 // ⚠️ Anahtarlar serentycafe-app/supabase → public.panel_modules() ve
@@ -12,9 +13,9 @@ import { supabase } from "./supabase";
 // does: "Düzenle" yetkisinin açtığı işlemler (yetki formunda gösterilir).
 export const PANEL_MODULES = [
   { key: "qr", label: "QR Ekranı", path: "/", group: "Operasyon", editable: true,
-    does: "QR gösterip yaprak / ücretsiz kahve / kupon okutur, üye numarasıyla işlem" },
+    get does() { return itemText("QR gösterip yaprak / ücretsiz {urun} / kupon okutur, üye numarasıyla işlem"); } },
   { key: "activity", label: "Kasa Hareketleri", path: "/kasa-hareketleri", group: "Operasyon", editable: false,
-    does: "Yaprak, ücretsiz kahve, kupon ve hediye hareketleri — yalnız görüntülenir" },
+    get does() { return itemText("Yaprak, ücretsiz {urun}, kupon ve hediye hareketleri — yalnız görüntülenir"); } },
   { key: "campaigns", label: "Anasayfa İçeriği · Fırsatlar & Kampanyalar", path: "/icerik", group: "İçerik", editable: true,
     does: "Kampanya ve “Sana Özel” fırsat ekleme, düzenleme, silme" },
   { key: "content", label: "Anasayfa İçeriği · Journal & Hikâyeler", path: "/icerik?tab=journal", group: "İçerik", editable: true,
@@ -25,8 +26,8 @@ export const PANEL_MODULES = [
     does: "Yanıtlama, kapatma" },
   { key: "notifications", label: "Bildirim Gönder", path: "/bildirim-gonder", group: "İçerik", editable: true,
     does: "Bildirim gönderme ve zamanlama" },
-  { key: "customers", label: "Kahve Dostları & Kullanıcılar", path: "/mudavim", group: "Müşteriler", editable: true,
-    does: "Yaprak / ücretsiz kahve düzeltme, kupon tanımlama, pasifleştirme" },
+  { key: "customers", get label() { return itemText("{Urun} Dostları & Kullanıcılar"); }, path: "/mudavim", group: "Müşteriler", editable: true,
+    get does() { return itemText("Yaprak / ücretsiz {urun} düzeltme, kupon tanımlama, pasifleştirme"); } },
   { key: "students", label: "Öğrenci Doğrulama", path: "/ogrenci-dogrulama", group: "Müşteriler", editable: true,
     does: "Başvuruları onaylama / reddetme" },
   { key: "loyalty", label: "Seviyeler & Rozetler", path: "/seviyeler", group: "Müşteriler", editable: true,

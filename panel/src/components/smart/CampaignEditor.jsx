@@ -12,13 +12,15 @@ import { supabase } from "../../lib/supabase";
 import { can, usePanelAccess } from "../../lib/panelAccess";
 import { useToast } from "../Toast.jsx";
 import { callFn } from "./useModuleSetting.js";
+import { itemText } from "../../lib/loyaltyItem";
+import { ItemChips } from "../ItemPlaceholders.jsx";
 
 const TITLE_MAX = 60;
 const MESSAGE_MAX = 180;
 const REWARDS = [
   { key: "none", label: "Hediye yok", hint: "Yalnızca bildirim" },
   { key: "stamps", label: "Yaprak", hint: "1–5 yaprak, hemen karta eklenir", min: 1, max: 5 },
-  { key: "free_coffee", label: "Ücretsiz kahve", hint: "1–3 kahve, hemen tanımlanır", min: 1, max: 3 },
+  { key: "free_coffee", get label() { return itemText("Ücretsiz {urun}"); }, get hint() { return itemText("1–3 {urun}, hemen tanımlanır"); }, min: 1, max: 3 },
   { key: "discount", label: "İndirim kuponu", hint: "%5–50, kasada tek kullanımlık", min: 5, max: 50 },
 ];
 const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString("tr-TR"));
@@ -81,7 +83,8 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
           reward_type: c.reward_type,
           reward_amount: Number(c.reward_amount),
           reward_valid_days: Number(c.reward_valid_days),
-          variants: c.variants,
+          // Ödül ürünü yer tutucuları ({urun} …) kayıt anında o anki ürünle doldurulur.
+          variants: c.variants.map((v) => ({ ...v, title: itemText(v.title || ""), message: itemText(v.message || "") })),
           chosen_variant: c.chosen_variant,
           ab_test: c.ab_test,
           holdout_pct: Number(c.holdout_pct),
@@ -166,7 +169,7 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
     c.reward_type === "stamps"
       ? `${fmt(receivers)} kişiye ${c.reward_amount} yaprak (toplam ${fmt(receivers * c.reward_amount)} yaprak)`
       : c.reward_type === "free_coffee"
-        ? `${fmt(receivers)} kişiye ${c.reward_amount} ücretsiz kahve (en fazla ${fmt(receivers * c.reward_amount)} kahve)`
+        ? `${fmt(receivers)} kişiye ${c.reward_amount} ${itemText("ücretsiz {urun}")} (en fazla ${fmt(receivers * c.reward_amount)} ${itemText("{urun}")})`
         : c.reward_type === "discount"
           ? `${fmt(receivers)} kişiye %${c.reward_amount} indirim kuponu (${c.reward_valid_days} gün, kullanan kadar)`
           : "Hediye yok";
@@ -353,12 +356,13 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
                         value={v.message}
                         onChange={(e) => setVariant(v.key, "message", e.target.value)}
                       />
+                      {!locked && <ItemChips />}
                     </div>
                     {/* Telefon önizlemesi */}
                     <div className="ai-push-preview">
                       <span className="ai-push-app">🍃 Serenity Cafe</span>
-                      <b>{v.title || "Başlık"}</b>
-                      <span>{v.message || "Mesaj"}</span>
+                      <b>{itemText(v.title || "Başlık")}</b>
+                      <span>{itemText(v.message || "Mesaj")}</span>
                     </div>
                     {!locked && (
                       <button className="btn-secondary" disabled={!!busy || !v.title || !v.message} onClick={() => testSend(v.key)}>

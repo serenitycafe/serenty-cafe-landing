@@ -16,18 +16,20 @@
 // aynı kural: EN alanı boşsa Türkçe görünür.
 // =============================================================================
 import { createContext, useContext, useState } from "react";
+import { itemText } from "../../lib/loyaltyItem";
 
 const LangCtx = createContext("tr");
 export const usePreviewLang = () => useContext(LangCtx);
 
 /** obj[field + "_en"] doluysa ve önizleme dili EN ise onu döner. */
+// Önizlemede ödül ürünü yer tutucuları ({urun}, {Urun.poss2} …) o anki ürünle doldurulur.
 export function loc(obj, field, lang) {
   if (!obj) return "";
   if (lang === "en") {
     const v = obj[`${field}_en`];
-    if (typeof v === "string" && v.trim()) return v;
+    if (typeof v === "string" && v.trim()) return itemText(v);
   }
-  return obj[field] || "";
+  return itemText(obj[field] || "");
 }
 
 /** İki sütunlu modül düzeni: solda içerik, sağda yapışkan önizleme. */
@@ -167,10 +169,10 @@ export function WelcomeBack({ rewardType, amount, expires, highlight }) {
     rewardType === "stamps"
       ? lang === "en" ? `${n} gift stamps added to your card` : `Kartına ${n} hediye yaprak eklendi`
       : rewardType === "free_coffee"
-        ? lang === "en" ? `${n} free coffee in your account` : `${n} ücretsiz kahve hesabında`
+        ? lang === "en" ? `${n} free coffee in your account` : itemText(`${n} ücretsiz {urun} hesabında`)
         : rewardType === "discount"
           ? lang === "en" ? `A ${n}% discount just for you` : `Sana özel %${n} indirim tanımlandı`
-          : lang === "en" ? "A coffee break would do you good ☕" : "Bir kahve molası iyi gelir ☕";
+          : lang === "en" ? itemText("A coffee break would do you good {urun.emoji}") : itemText("Bir {urun} molası iyi gelir {urun.emoji}");
   return (
     <div className={"pv-welcome" + (highlight ? " hl" : "")}>
       <span className="pv-bubble">❤️</span>
@@ -228,7 +230,7 @@ export function ScanResult({ stamps = 3, total = 10, added = 1, promoTitle, prom
   const lang = usePreviewLang();
   return (
     <div className="pv-scan">
-      <b>{lang === "en" ? "Your coffee was added! ☕️" : "Kahven eklendi! ☕️"}</b>
+      <b>{lang === "en" ? itemText("Your coffee was added! {urun.emoji}") : itemText("{Urun.poss2} eklendi! {urun.emoji}")}</b>
       <div className="pv-dots">
         {Array.from({ length: total }, (_, i) => (
           <span key={i} className={i < stamps ? (i >= stamps - added ? "on new" : "on") : ""} />

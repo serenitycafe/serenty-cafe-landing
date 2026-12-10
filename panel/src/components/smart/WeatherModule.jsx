@@ -20,6 +20,8 @@ import {
   Ghost, Phone, PreviewLayout, PreviewNote, PushNotice, ScanResult, SectionTitle, WeatherDeal, loc, usePreviewLang,
 } from "./PhonePreview.jsx";
 import { callFn } from "./useModuleSetting.js";
+import { itemText } from "../../lib/loyaltyItem";
+import { ItemChips } from "../ItemPlaceholders.jsx";
 
 // ----------------------------------------------------------------------------- sabitler
 const CONDITIONS = [
@@ -41,7 +43,7 @@ const SOURCE = {
 };
 const REWARDS = [
   { key: "stamps", ic: "🎟️", label: "Yaprak", desc: "Okutana bonus yaprak" },
-  { key: "free_coffee", ic: "☕", label: "Ücretsiz kahve", desc: "Hesabına ücretsiz kahve" },
+  { key: "free_coffee", get ic() { return itemText("{urun.emoji}"); }, get label() { return itemText("Ücretsiz {urun}"); }, get desc() { return itemText("Hesabına ücretsiz {urun}"); } },
   { key: "discount", ic: "🏷️", label: "İndirim", desc: "Kasada yüzde indirim" },
   { key: "notify", ic: "🔔", label: "Sadece bildirim", desc: "Ödülsüz davet / hatırlatma" },
 ];
@@ -59,16 +61,16 @@ const FIELDS = Object.keys(EMPTY);
 
 const TEMPLATES = [
   {
-    name: "Yağmurlu öğleden sonra — 2 kahvede 3. yaprak",
-    title: "Yağmur sürprizi: 2 kahvede 3. yaprak bizden ☔", subtitle: "Bugün 15:00–17:00 arası 2 kahve al, kartına 1 yaprak hediye.",
+    name: "Yağmurlu öğleden sonra — 2 {urun.loc} 3. yaprak",
+    title: "Yağmur sürprizi: 2 {urun.loc} 3. yaprak bizden ☔", subtitle: "Bugün 15:00–17:00 arası 2 {urun} al, kartına 1 yaprak hediye.",
     title_en: "Rainy day treat: 3rd stamp on us ☔", subtitle_en: "Buy 2 coffees between 3–5 PM today and get a bonus stamp.",
     condition: "rain", start_time: "15:00", end_time: "17:00", bonus_stamps: 1, min_coffees: 2,
-    push_enabled: true, push_title: "Yağmur başladı ☔ Fırsat seni bekliyor", push_body: "17:00'ye kadar 2 kahvede 3. yaprak bizden!",
+    push_enabled: true, push_title: "Yağmur başladı ☔ Fırsat seni bekliyor", push_body: "17:00'ye kadar 2 {urun.loc} 3. yaprak bizden!",
     push_title_en: "It's raining ☔ A treat is waiting", push_body_en: "Until 5 PM: buy 2 coffees, get a bonus stamp!",
   },
   {
-    name: "Karlı gün — 2 kahveye 1 kahve bizden",
-    title: "Kar yağıyor ❄️ 2 kahve alana 1 kahve bizden", subtitle: "Bugün kar boyunca 2 kahve alana hesabına 1 ücretsiz kahve.",
+    name: "Karlı gün — 2 {urun.dat} 1 {urun} bizden",
+    title: "Kar yağıyor ❄️ 2 {urun} alana 1 {urun} bizden", subtitle: "Bugün kar boyunca 2 {urun} alana hesabına 1 ücretsiz {urun}.",
     title_en: "Snow day ❄️ Buy 2, get 1 on us", subtitle_en: "While it snows today: buy 2 coffees, get a free one in your account.",
     condition: "snow", start_time: "10:00", end_time: "18:00", bonus_stamps: 0, free_coffees: 1, min_coffees: 2, daily_cap: 30,
   },
@@ -81,10 +83,10 @@ const TEMPLATES = [
   },
   {
     name: "Yağmurda sıcak davet (yalnız bildirim)",
-    title: "Dışarısı yağmurlu, içerisi sıcacık ☕", subtitle: "Yağmurdan kaçıp bir kahve molası vermeye ne dersin?",
-    title_en: "Rainy outside, cozy inside ☕", subtitle_en: "Escape the rain with a coffee break.",
+    title: "Dışarısı yağmurlu, içerisi sıcacık {urun.emoji}", subtitle: "Yağmurdan kaçıp bir {urun} molası vermeye ne dersin?",
+    title_en: "Rainy outside, cozy inside {urun.emoji}", subtitle_en: "Escape the rain with a coffee break.",
     condition: "rain", start_time: "12:00", end_time: "18:00", bonus_stamps: 0, min_coffees: 1,
-    push_enabled: true, push_title: "Yağmur başladı ☔", push_body: "İçerisi sıcacık, kahven hazır. Uğramaya ne dersin?",
+    push_enabled: true, push_title: "Yağmur başladı ☔", push_body: "İçerisi sıcacık, {urun.poss2} hazır. Uğramaya ne dersin?",
     push_title_en: "It's raining ☔", push_body_en: "It's cozy inside and your coffee is ready. Drop by?",
   },
 ];
@@ -107,13 +109,13 @@ function rewardLine(c, lang = "tr") {
   const p = [];
   if (c.bonus_stamps > 0) {
     p.push(c.min_coffees > 1
-      ? en ? `Buy ${c.min_coffees} coffees, get +${c.bonus_stamps} stamps` : `${c.min_coffees} kahvede +${c.bonus_stamps} yaprak bizden`
+      ? en ? `Buy ${c.min_coffees} coffees, get +${c.bonus_stamps} stamps` : itemText(`${c.min_coffees} {urun.loc} +${c.bonus_stamps} yaprak bizden`)
       : en ? `+${c.bonus_stamps} stamps on every scan` : `Her okutmada +${c.bonus_stamps} yaprak`);
   }
   if (c.free_coffees > 0) {
     p.push(c.min_coffees > 1
-      ? en ? `Buy ${c.min_coffees} coffees, get ${c.free_coffees} on us` : `${c.min_coffees} kahve alana ${c.free_coffees} kahve bizden`
-      : en ? `${c.free_coffees} free coffee when you scan` : `Okutana ${c.free_coffees} ücretsiz kahve`);
+      ? en ? `Buy ${c.min_coffees} coffees, get ${c.free_coffees} on us` : itemText(`${c.min_coffees} {urun} alana ${c.free_coffees} {urun} bizden`)
+      : en ? `${c.free_coffees} free coffee when you scan` : itemText(`Okutana ${c.free_coffees} ücretsiz {urun}`));
   }
   if (c.discount_percent > 0) {
     const label = loc(c, "discount_label", lang);
@@ -170,7 +172,7 @@ function ScanPreview({ c }) {
       promoTitle={loc(c, "title", lang)}
       promoSub={[
         c.bonus_stamps > 0 ? (lang === "en" ? `+${c.bonus_stamps} bonus stamps` : `+${c.bonus_stamps} bonus yaprak`) : null,
-        c.free_coffees > 0 ? (lang === "en" ? `+${c.free_coffees} free coffee added to your account` : `+${c.free_coffees} ücretsiz kahve hesabına eklendi`) : null,
+        c.free_coffees > 0 ? (lang === "en" ? `+${c.free_coffees} free coffee added to your account` : itemText(`+${c.free_coffees} ücretsiz {urun} hesabına eklendi`)) : null,
         c.discount_percent > 0 ? rewardLine({ discount_percent: c.discount_percent, discount_label: c.discount_label, discount_label_en: c.discount_label_en }, lang) : null,
       ].filter(Boolean).join(" · ")}
       promoHint={c.discount_percent > 0 ? (lang === "en" ? "Your discount is applied at the counter" : "İndirimin kasada uygulanır") : null}
@@ -397,8 +399,12 @@ function CampaignEditor({ draft, setDraft, via, onCancel, onSaved }) {
     if ((rt === "notify" || c.push_enabled) && !c.push_title?.trim()) return toast.error("Bildirim başlığı yaz");
     const row = {};
     for (const k of FIELDS) row[k] = c[k] === "" ? null : c[k];
-    row.name = (c.name || c.title).trim().slice(0, 80);
-    row.title = c.title.trim();
+    // Ödül ürünü yer tutucuları ({urun} …) kayıt anında o anki ürünle doldurulur.
+    for (const k of ["title", "subtitle", "title_en", "subtitle_en", "push_title", "push_body", "push_title_en", "push_body_en"]) {
+      if (typeof row[k] === "string") row[k] = itemText(row[k]);
+    }
+    row.name = itemText(c.name || c.title).trim().slice(0, 80);
+    row.title = itemText(c.title.trim());
     row.source = c.source || "manual";
     if (rt === "notify") row.push_enabled = true;
     if (c.is_active) row.needs_review = false;
@@ -434,7 +440,7 @@ function CampaignEditor({ draft, setDraft, via, onCancel, onSaved }) {
             title="✨ Kampanyayı AI hazırlasın"
             hint="Anlık hava, önümüzdeki saatlerin tahmini ve konumun AI'ye verilir. Taslak aşağıdaki forma dolar; kaydetmeden önce her şeyi değiştirebilirsin."
             placeholder="Ör. Yağmurlu öğleden sonralar için öğrencilere uygun bir fırsat"
-            examples={["Yağmurda öğleden sonra 2 kahvede 1 yaprak", "Soğuk sabahlara sıcak içecek indirimi", "Kar yağınca 2 kahveye 1 kahve bizden", "Sadece bildirim: yağmurda içerisi sıcacık"]}
+            examples={[itemText("Yağmurda öğleden sonra 2 {urun.loc} 1 yaprak"), "Soğuk sabahlara sıcak içecek indirimi", itemText("Kar yağınca 2 {urun.dat} 1 {urun} bizden"), "Sadece bildirim: yağmurda içerisi sıcacık"]}
             onGenerate={(brief) => generate(brief)}
           />
           {!aiDone ? (
@@ -448,7 +454,7 @@ function CampaignEditor({ draft, setDraft, via, onCancel, onSaved }) {
           <label>Hazır şablonla başla</label>
           <div className="sm-chips">
             {TEMPLATES.map((t) => (
-              <button key={t.name} className="chip" onClick={() => setDraft({ ...EMPTY, ...t })}>{t.name}</button>
+              <button key={t.name} className="chip" onClick={() => setDraft({ ...EMPTY, ...t })}>{itemText(t.name)}</button>
             ))}
           </div>
         </div>
@@ -510,18 +516,18 @@ function CampaignEditor({ draft, setDraft, via, onCancel, onSaved }) {
             {rt === "stamps" ? (
               <div className="sm-grid-3" style={{ marginTop: 10 }}>
                 <NumberField label="Bonus yaprak" value={c.bonus_stamps} min={1} max={5} onChange={(n) => set({ bonus_stamps: n ?? 1 })} />
-                <NumberField label="En az kaç kahvede" value={c.min_coffees} min={1} max={10} onChange={(n) => set({ min_coffees: n ?? 1 })} hint="“2 kahvede 3. yaprak bizden” = 2" />
-                <Toggle label="Tekrarlansın" desc={`Her ${c.min_coffees} kahvede bir (en fazla 5)`} checked={c.bonus_repeat} onChange={(on) => set({ bonus_repeat: on })} />
+                <NumberField label={itemText("En az kaç {urun.loc}")} value={c.min_coffees} min={1} max={10} onChange={(n) => set({ min_coffees: n ?? 1 })} hint={itemText("“2 {urun.loc} 3. yaprak bizden” = 2")} />
+                <Toggle label="Tekrarlansın" desc={itemText(`Her ${c.min_coffees} {urun.loc} bir (en fazla 5)`)} checked={c.bonus_repeat} onChange={(on) => set({ bonus_repeat: on })} />
               </div>
             ) : null}
             {rt === "free_coffee" ? (
               <>
                 <div className="sm-grid-3" style={{ marginTop: 10 }}>
-                  <NumberField label="Ücretsiz kahve" value={c.free_coffees} min={1} max={3} onChange={(n) => set({ free_coffees: n ?? 1 })} />
-                  <NumberField label="En az kaç kahve alana" value={c.min_coffees} min={1} max={10} onChange={(n) => set({ min_coffees: n ?? 2 })} hint="“2 kahve alana 1 kahve bizden” = 2" />
+                  <NumberField label={itemText("Ücretsiz {urun}")} value={c.free_coffees} min={1} max={3} onChange={(n) => set({ free_coffees: n ?? 1 })} />
+                  <NumberField label={itemText("En az kaç {urun} alana")} value={c.min_coffees} min={1} max={10} onChange={(n) => set({ min_coffees: n ?? 2 })} hint={itemText("“2 {urun} alana 1 {urun} bizden” = 2")} />
                   <NumberField label="Günlük toplam tavan" value={c.daily_cap} min={1} max={10000} onChange={(n) => set({ daily_cap: n })} hint="Bu kampanyadan günde en fazla kaç kişi" />
                 </div>
-                <p className="field-hint">Kahve, okutma anında müşterinin hesabına “ücretsiz hak” olarak eklenir (satış/ziyaret sayılmaz). Modül geneli günlük ücretsiz tavanı ayarlardadır.</p>
+                <p className="field-hint">{itemText("{Urun}")}, okutma anında müşterinin hesabına “ücretsiz hak” olarak eklenir (satış/ziyaret sayılmaz). Modül geneli günlük ücretsiz tavanı ayarlardadır.</p>
               </>
             ) : null}
             {rt === "discount" ? (
@@ -555,6 +561,7 @@ function CampaignEditor({ draft, setDraft, via, onCancel, onSaved }) {
               <div className="field"><label>Açıklama</label><textarea rows={2} maxLength={160} value={c.subtitle || ""} onChange={(e) => set({ subtitle: e.target.value })} /></div>
               <div className="field"><label>Açıklama (EN)</label><textarea rows={2} maxLength={160} value={c.subtitle_en || ""} onChange={(e) => set({ subtitle_en: e.target.value })} /></div>
             </div>
+            <ItemChips />
             <Toggle
               label="🔔 Fırsat başlayınca bildirim gönder"
               desc={rt === "notify" ? "Sadece bildirim kampanyasında zorunlu." : "Günde en fazla 1 kez, koşul ilk sağlandığında; kampanya bildirimine izin verenlere."}
@@ -648,8 +655,8 @@ function AutopilotSection({ setting }) {
           </div>
           <div className="sm-grid-3">
             {allowed.includes("stamps") ? <NumberField label="En fazla yaprak" value={ap.max_stamps ?? 1} min={1} max={5} onChange={(n) => setAp({ max_stamps: n ?? 1 })} /> : null}
-            {allowed.includes("free_coffee") ? <NumberField label="En fazla ücretsiz kahve" value={ap.max_free ?? 1} min={1} max={3} onChange={(n) => setAp({ max_free: n ?? 1 })} /> : null}
-            {allowed.includes("free_coffee") ? <NumberField label="Ücretsiz için en az kahve" value={ap.free_min_coffees ?? 2} min={1} max={10} onChange={(n) => setAp({ free_min_coffees: n ?? 2 })} /> : null}
+            {allowed.includes("free_coffee") ? <NumberField label={itemText("En fazla ücretsiz {urun}")} value={ap.max_free ?? 1} min={1} max={3} onChange={(n) => setAp({ max_free: n ?? 1 })} /> : null}
+            {allowed.includes("free_coffee") ? <NumberField label={itemText("Ücretsiz için en az {urun}")} value={ap.free_min_coffees ?? 2} min={1} max={10} onChange={(n) => setAp({ free_min_coffees: n ?? 2 })} /> : null}
             {allowed.includes("discount") ? <NumberField label="En fazla indirim" suffix="%" value={ap.max_discount ?? 15} min={5} max={50} onChange={(n) => setAp({ max_discount: n ?? 15 })} /> : null}
             <NumberField label="Günde en fazla" suffix="kampanya" value={ap.per_day ?? 1} min={1} max={5} onChange={(n) => setAp({ per_day: n ?? 1 })} />
             <NumberField label="Haftada en fazla" suffix="kampanya" value={ap.per_week ?? 3} min={1} max={21} onChange={(n) => setAp({ per_week: n ?? 3 })} />
@@ -811,8 +818,8 @@ export default function WeatherModule({ setting, openEditor: openOnMount = null 
             <NumberField label="Veri bayatlama süresi" suffix="dk" value={v.stale_minutes} min={10} max={180} onChange={(n) => set({ stale_minutes: n ?? 40 })} />
           </div>
           <div style={{ maxWidth: 320, marginTop: 10 }}>
-            <NumberField label="Günlük ücretsiz kahve tavanı (tüm hava kampanyaları)" value={v.free_coffee_daily_max ?? 30} min={0} max={1000}
-              onChange={(n) => set({ free_coffee_daily_max: n ?? 30 })} hint="Bu sayıya ulaşınca o gün ücretsiz kahve ödülü verilmez" />
+            <NumberField label={itemText("Günlük ücretsiz {urun} tavanı (tüm hava kampanyaları)")} value={v.free_coffee_daily_max ?? 30} min={0} max={1000}
+              onChange={(n) => set({ free_coffee_daily_max: n ?? 30 })} hint={itemText("Bu sayıya ulaşınca o gün ücretsiz {urun} ödülü verilmez")} />
           </div>
           <SaveBar setting={setting} onSave={saveCfg} extra={
             <button className="btn-secondary" onClick={runTest} disabled={busy === "test"}>{busy === "test" ? "Test ediliyor…" : "Kaynakları test et (kaydetmeden)"}</button>
@@ -879,7 +886,7 @@ export default function WeatherModule({ setting, openEditor: openOnMount = null 
                     <span>{whenLine(c)} → {rewardShort(c)}</span>
                     <span>
                       Bugün {fmtNum(st?.today || 0)} · 30 gün {fmtNum(st?.last30 || 0)} okutma · {fmtNum(st?.users || 0)} kişi
-                      {st?.free_coffees ? ` · ${fmtNum(st.free_coffees)} ücretsiz kahve` : ""}
+                      {st?.free_coffees ? ` · ${fmtNum(st.free_coffees)} ${itemText("ücretsiz {urun}")}` : ""}
                       {c.push_enabled ? " · 🔔" : ""}
                     </span>
                   </span>

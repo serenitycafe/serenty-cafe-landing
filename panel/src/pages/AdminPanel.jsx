@@ -3,6 +3,7 @@ import { supabase } from "../lib/supabase";
 import { rpc, errText } from "../lib/api";
 import { useStampGoal } from "../lib/useStampGoal";
 import { useToast } from "../components/Toast.jsx";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
 
 const PAGE_SIZE = 12;
 
@@ -54,6 +55,7 @@ function freeOf(u) {
 }
 
 export default function AdminPanel() {
+  const item = useLoyaltyItem();
   // Yaprak hedefi panel ayarından (loyalty.stamp_goal) — sabit değil, bkz. useStampGoal.
   const STAMP_GOAL = useStampGoal();
   // ⚠️ REALTIME CALLBACK İÇİN REF GEREKLİ.
@@ -202,9 +204,9 @@ export default function AdminPanel() {
               name = (Array.isArray(data) && data[0]?.name) || "Müşteri";
             }
             const detail = cardFilled
-              ? `Kart doldu! ${a.rewards || 0} ücretsiz kahve hakkı`
+              ? itemText(`Kart doldu! ${a.rewards || 0} ücretsiz {urun} hakkı`)
               : `${a.stamps || 0}/${stampGoalRef.current} yaprak • toplam ${a.total_coffee || 0}`;
-            setLive({ name: `${name} ☕`, detail });
+            setLive({ name: `${name} ${itemText("{urun.emoji}")}`, detail });
             setFlashId(a.user_id);
             if (liveTimer.current) clearTimeout(liveTimer.current);
             liveTimer.current = setTimeout(() => setLive(null), 6000);
@@ -249,9 +251,9 @@ export default function AdminPanel() {
     <div className="wrap">
       <div className="page-head">
         <div>
-          <h1>Kahve Dostları</h1>
+          <h1>{item.Name} Dostları</h1>
           <p className="page-sub">
-            Toplam <b>{total}</b> müdavim. Yaprak ve kahve hareketleri canlı yansır.
+            Toplam <b>{total}</b> müdavim. Yaprak ve {item.name} hareketleri canlı yansır.
           </p>
         </div>
       </div>
@@ -278,7 +280,7 @@ export default function AdminPanel() {
             🎉 <b>{today.rewards_earned ?? 0}</b> dolan kart
           </span>
           <span className="today-item">
-            ☕ <b>{today.buyers ?? 0}</b> müdavim
+            {item.emoji} <b>{today.buyers ?? 0}</b> müdavim
           </span>
           <span className="today-label">bugün</span>
         </div>
@@ -295,7 +297,7 @@ export default function AdminPanel() {
         <button
           className={"chip" + (onlyFree ? " on" : "")}
           onClick={() => setOnlyFree((v) => !v)}
-          title="Sadece ücretsiz kahve hakkı olanlar"
+          title={`Sadece ücretsiz ${item.name} hakkı olanlar`}
         >
           🎁 Ücretsiz hakkı
         </button>

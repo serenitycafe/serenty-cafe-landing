@@ -6,6 +6,7 @@ import { can, canEditSetting, usePanelAccess } from "../../lib/panelAccess";
 import { useToast } from "../../components/Toast.jsx";
 import GameAwardsSerenity from "../../components/GameAwardsSerenity.jsx";
 import { LoadState, ReadOnlyNote, SaveButton, ToggleRow, useSettingsForm } from "./shared.jsx";
+import { itemText } from "../../lib/loyaltyItem";
 
 // Ayarlar → Oyun & Fal → Oyunlar (Serenity: games tablosu, app_settings games.prize / games.art,
 // game_award_* RPC'leri — migrations/20261212100100_fal_quests.sql).
@@ -152,7 +153,7 @@ function GameArt({ games }) {
     {
       key: "reward",
       label: "Ödül kartı",
-      desc: "“Her oyunda 1. olan kahve kazanır” kartının zemini",
+      get desc() { return itemText("“Her oyunda 1. olan {urun} kazanır” kartının zemini"); },
       ratio: 3.2,
       hint: "Geniş yatay (ör. 1500×470). Görsel koyu perdenin altında kalır; sade/koyu tonlar okunurluğu korur.",
     },
@@ -307,7 +308,7 @@ function PrizeCard() {
       <div className="settings-card-head">
         <div>
           <h3>Ödül Kartı</h3>
-          <p className="settings-card-sub">Oyun lobisindeki “1. olan kahve kazanır” kartının metni.</p>
+          <p className="settings-card-sub">{itemText("Oyun lobisindeki “1. olan {urun} kazanır” kartının metni.")}</p>
         </div>
         {f.canEdit && (
           <SaveButton
@@ -458,7 +459,7 @@ function GameModal({ game, onClose, onSave }) {
               <input id="gm-sort" type="number" value={d.sort} onChange={(e) => set({ sort: e.target.value })} />
             </div>
           </div>
-          <ToggleRow label="Ödüllü" desc="Ödül döneminin birincisi ücretsiz kahve kazanır" checked={d.prize} onChange={(v) => set({ prize: v })} />
+          <ToggleRow label="Ödüllü" desc={itemText("Ödül döneminin birincisi ücretsiz {urun} kazanır")} checked={d.prize} onChange={(v) => set({ prize: v })} />
         </div>
 
         <div className="modal-actions">

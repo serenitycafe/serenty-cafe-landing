@@ -4,6 +4,7 @@ import { rpc, errText } from "../lib/api";
 import { slugify } from "../lib/format";
 import { useCan } from "../lib/panelAccess";
 import { useToast } from "../components/Toast.jsx";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
 
 // =============================================================================
 // Seviye İndirimleri — Koordinat "Seviye İndirimleri" sayfasının Serenity karşılığı.
@@ -43,7 +44,7 @@ let tmpSeq = 0;
 
 const SAVE_CODES = {
   empty: "En az bir seviye olmalı.",
-  duplicate_threshold: "İki seviye aynı kahve eşiğine sahip olamaz.",
+  get duplicate_threshold() { return itemText("İki seviye aynı {urun} eşiğine sahip olamaz."); },
   duplicate_id: "Seviye anahtarları çakışıyor — bir seviyeyi silip tekrar ekleyin.",
   multiple_student: "Yalnız bir öğrenci seviyesi olabilir.",
   invalid: "Bir alan geçersiz (ad 1–30 karakter, eşik ≥ 0, indirim 0–100).",
@@ -62,6 +63,7 @@ const fromRow = (t) => ({
 });
 
 export default function LevelDiscountsPanel() {
+  const item = useLoyaltyItem();
   const [tiers, setTiers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -160,7 +162,7 @@ export default function LevelDiscountsPanel() {
     // Eşik benzersizliği (aynı eşikte iki aktif seviye karışıklık yaratır)
     const thrs = cleaned.filter((t) => t._active !== false).map((t) => t.min_coffee);
     if (new Set(thrs).size !== thrs.length) {
-      toast.error("İki seviye aynı kahve eşiğine sahip olamaz.");
+      toast.error(itemText("İki seviye aynı {urun} eşiğine sahip olamaz."));
       return;
     }
 
@@ -195,8 +197,8 @@ export default function LevelDiscountsPanel() {
             {dirty && <span className="dirty-dot" title="Kaydedilmemiş değişiklik" />}
           </h1>
           <p className="page-sub">
-            Üyelik seviyelerini tanımla: ad, kahve eşiği, yüzde indirim, renk ve
-            ikon. Yeni seviye ekleyebilirsin (ör. 300 kahve için üst seviye).
+            Üyelik seviyelerini tanımla: ad, {item.name} eşiği, yüzde indirim, renk ve
+            ikon. Yeni seviye ekleyebilirsin (ör. 300 {item.name} için üst seviye).
           </p>
         </div>
         <div className="content-actions">
@@ -239,7 +241,7 @@ export default function LevelDiscountsPanel() {
                     </span>
                     <b>{t.name || "Seviye"}</b>
                     <span className="tier-step-meta">
-                      {t.student ? "🎓 onaylı öğrenci" : `${t.threshold || 0}+ kahve`}
+                      {t.student ? "🎓 onaylı öğrenci" : `${t.threshold || 0}+ ${item.name}`}
                       {Number(t.discount) > 0 ? ` · %${t.discount} indirim` : ""}
                     </span>
                     {i < arr.length - 1 && <span className="tier-arrow">→</span>}
@@ -272,7 +274,7 @@ export default function LevelDiscountsPanel() {
               </div>
 
               <div className="field">
-                <label>{t.student ? "Sıra (eşik)" : "Kahve eşiği (≥)"}</label>
+                <label>{t.student ? "Sıra (eşik)" : `${item.Name} eşiği (≥)`}</label>
                 <input
                   type="number"
                   min={0}
@@ -320,7 +322,7 @@ export default function LevelDiscountsPanel() {
                 />
                 <span>
                   🎓 <b>Öğrenci seviyesi</b> — öğrenci belgesi onaylanan kullanıcılara otomatik
-                  atanır, kahveyle kazanılmaz. Eşik yalnızca diğer seviyelere göre sırasını belirler.
+                  atanır, {item.ins} kazanılmaz. Eşik yalnızca diğer seviyelere göre sırasını belirler.
                 </span>
               </label>
 
@@ -346,7 +348,7 @@ export default function LevelDiscountsPanel() {
       )}
 
       <p className="hint">
-        Bir müşterinin seviyesi, toplam kahve sayısı ≥ eşik olan en yüksek
+        Bir müşterinin seviyesi, toplam {item.name} sayısı ≥ eşik olan en yüksek
         seviyedir; rolüne bağlı ya da kişiye özel atanmış seviye daha yüksekse o geçerlidir.
         İndirim QR okutmada otomatik hesaplanır; kasada, müşteri ekranında ve mobil
         profilde görünür. En düşük seviyenin eşiği <b>0</b> olmalı (herkes bir seviyeye girsin).

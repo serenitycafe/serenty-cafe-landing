@@ -6,6 +6,7 @@ import { getStoredTheme, setTheme } from "../lib/theme";
 import GamesSettings from "./settings/GamesSettings.jsx";
 import WheelSettings from "./settings/WheelSettings.jsx";
 import { BirthdaySection, LoyaltySection } from "./settings/LoyaltySettings.jsx";
+import { LoyaltyItemSection } from "./settings/LoyaltyItemSettings.jsx";
 import VersionSettings from "./settings/VersionSettings.jsx";
 import SiteSettings from "./settings/SiteSettings.jsx";
 import AuditLog from "./settings/AuditLog.jsx";
@@ -205,7 +206,12 @@ export default function SettingsPanel() {
       {tab === "wheel" && <WheelSettings />}
 
       {/* ============ SADAKAT ============ */}
-      {tab === "loyalty" && <LoyaltySection />}
+      {tab === "loyalty" && (
+        <>
+          <LoyaltySection />
+          <LoyaltyItemSection />
+        </>
+      )}
       {tab === "birthday" && <BirthdaySection />}
       {tab === "campaign" && <CampaignSettings />}
 

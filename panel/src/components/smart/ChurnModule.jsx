@@ -15,6 +15,7 @@ import { CampaignEditor } from "./CampaignEditor.jsx";
 import { NumberField, SaveBar, Toggle, fmtNum, fmtWhen } from "./common.jsx";
 import { callFn } from "./useModuleSetting.js";
 import { Ghost, Phone, PreviewLayout, PreviewNote, PushNotice, SectionTitle, WelcomeBack } from "./PhonePreview.jsx";
+import { itemText } from "../../lib/loyaltyItem";
 
 // Sağdaki önizleme: anasayfadaki "Seni özledik!" kartı ya da kampanya bildirimi.
 function ChurnPreview({ v, campaign }) {
@@ -51,8 +52,8 @@ function ChurnPreview({ v, campaign }) {
           ) : null}
           <Phone screen="lock" langToggle={false} caption={cur ? "Son kampanyanın AI metni (düzenlemek için kampanyayı aç)." : "Örnek metin — “Kampanya oluştur” ile AI gerçek metni yazar."}>
             <PushNotice
-              title={cur?.title || "Seni özledik ☕"}
-              body={cur?.message || (type === "free_coffee" ? "Hesabına bir ücretsiz kahve bıraktık, seni bekliyor!" : type === "stamps" ? "Kartına hediye yaprak ekledik — bir kahveye ne dersin?" : type === "discount" ? `Sana özel %${amount} indirim seni bekliyor.` : "Bir süredir görüşemedik, kahven hazır!")}
+              title={cur?.title || itemText("Seni özledik {urun.emoji}")}
+              body={cur?.message || itemText(type === "free_coffee" ? "Hesabına bir ücretsiz {urun} bıraktık, seni bekliyor!" : type === "stamps" ? "Kartına hediye yaprak ekledik — bir {urun.dat} ne dersin?" : type === "discount" ? `Sana özel %${amount} indirim seni bekliyor.` : "Bir süredir görüşemedik, {urun.poss2} hazır!")}
             />
           </Phone>
         </>
@@ -63,7 +64,7 @@ function ChurnPreview({ v, campaign }) {
 
 const REWARDS = [
   { key: "discount", label: "İndirim", min: 5, max: 50, unit: "%", hint: "Kupon · kasada tek kullanımlık" },
-  { key: "free_coffee", label: "Ücretsiz kahve", min: 1, max: 3, unit: "adet", hint: "Hemen tanımlanır" },
+  { key: "free_coffee", get label() { return itemText("Ücretsiz {urun}"); }, min: 1, max: 3, unit: "adet", hint: "Hemen tanımlanır" },
   { key: "stamps", label: "Yaprak", min: 1, max: 5, unit: "yaprak", hint: "Hemen karta eklenir" },
   { key: "none", label: "Hediyesiz", min: 0, max: 0, unit: "", hint: "Yalnız bildirim" },
 ];
@@ -72,7 +73,7 @@ const STATUS = { draft: ["Taslak", "warn"], sending: ["Gönderiliyor", "warn"], 
 function rewardText(c) {
   switch (c.reward_type) {
     case "discount": return `%${c.reward_amount} indirim · ${c.reward_valid_days} gün`;
-    case "free_coffee": return `${c.reward_amount} ücretsiz kahve`;
+    case "free_coffee": return `${c.reward_amount} ${itemText("ücretsiz {urun}")}`;
     case "stamps": return `${c.reward_amount} yaprak`;
     default: return "Hediyesiz";
   }
@@ -218,7 +219,7 @@ export default function ChurnModule({ setting }) {
                   <thead>
                     <tr>
                       <th>Müşteri</th><th>Risk</th><th>Son 30 gün</th><th>Beklenen</th>
-                      <th>Son ziyaret</th><th>Tipik aralık</th><th>Toplam kahve</th><th>Kampanya izni</th>
+                      <th>Son ziyaret</th><th>Tipik aralık</th><th>{itemText("Toplam {urun}")}</th><th>Kampanya izni</th>
                     </tr>
                   </thead>
                   <tbody>

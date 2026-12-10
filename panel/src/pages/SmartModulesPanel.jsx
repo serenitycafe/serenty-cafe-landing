@@ -13,6 +13,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom";
 import { useToast } from "../components/Toast.jsx";
 import { fetchModuleStates, useModuleSetting } from "../components/smart/useModuleSetting.js";
+import { itemText } from "../lib/loyaltyItem";
 
 const ChurnModule = lazy(() => import("../components/smart/ChurnModule.jsx"));
 const ContentCalendarModule = lazy(() => import("../components/smart/ContentCalendarModule.jsx"));
@@ -22,7 +23,7 @@ export const MODULES = [
   {
     key: "churn", section: "smart.churn", icon: "💔", label: "Kayıp Tahmini",
     title: "Müşteri Kaybı Tahmini (Churn)",
-    desc: "Ziyaret sıklığı düşen müdavimleri her gece tespit eder, risk puanı verir ve \"Seni özledik\" kampanyası (ücretsiz kahve / indirim kuponu) önerir.",
+    get desc() { return itemText("Ziyaret sıklığı düşen müdavimleri her gece tespit eder, risk puanı verir ve \"Seni özledik\" kampanyası (ücretsiz {urun} / indirim kuponu) önerir."); },
     Comp: ChurnModule,
   },
   {
@@ -34,7 +35,7 @@ export const MODULES = [
   {
     key: "automation", section: "smart.automations", icon: "⚡", label: "Otomasyonlar",
     title: "Otomasyon Akışları",
-    desc: "Tetikleyiciye bağlı otomatik kampanyalar tek yerde: müşteri akışları (hoş geldin, “kartının dolmasına 1 kaldı ve 5 gündür gelmedin”, geri kazanma, ücretsiz kahve hakkı hatırlatma) ve hava durumu tetikleyicileri (yağmur, kar, soğuk, sıcak). Yaprak / ücretsiz kahve / indirim hediyesi ya da yalnız bildirim; metinleri ve kampanyaları AI hazırlayabilir.",
+    get desc() { return itemText("Tetikleyiciye bağlı otomatik kampanyalar tek yerde: müşteri akışları (hoş geldin, “kartının dolmasına 1 kaldı ve 5 gündür gelmedin”, geri kazanma, ücretsiz {urun} hakkı hatırlatma) ve hava durumu tetikleyicileri (yağmur, kar, soğuk, sıcak). Yaprak / ücretsiz {urun} / indirim hediyesi ya da yalnız bildirim; metinleri ve kampanyaları AI hazırlayabilir."); },
     Comp: AutomationsModule,
   },
 ];

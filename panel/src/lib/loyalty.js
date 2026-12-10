@@ -22,6 +22,7 @@
 // -----------------------------------------------------------------------------
 
 import { STAMP_GOAL } from "./supabase";
+import { getLoyaltyItem } from "./loyaltyItem";
 
 /** Ayar hiç okunamadığında kullanılacak değerler (sunucu varsayılanlarıyla AYNI). */
 export const LEGACY = {
@@ -109,10 +110,11 @@ export function clampCount(v, max) {
   return Math.max(1, Math.min(n, Math.max(1, max)));
 }
 
-/** "8 kahve alana 9. kahve bedava" gibi insan okunur özet. */
-export function loyaltySummary(stampsPerCard, freePerCard = 1) {
+/** "8 kahve alana 9. kahve bedava" gibi insan okunur özet (ürün: loyalty.item). */
+export function loyaltySummary(stampsPerCard, freePerCard = 1, item = getLoyaltyItem()) {
+  const u = item.name;
   if (freePerCard > 1) {
-    return `${stampsPerCard} kahve alana sonraki ${freePerCard} kahve bedava`;
+    return `${stampsPerCard} ${u} alana sonraki ${freePerCard} ${u} bedava`;
   }
-  return `${stampsPerCard} kahve alana ${stampsPerCard + 1}. kahve bedava`;
+  return `${stampsPerCard} ${u} alana ${stampsPerCard + 1}. ${u} bedava`;
 }

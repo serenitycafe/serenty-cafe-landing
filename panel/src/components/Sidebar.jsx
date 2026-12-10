@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { NAV_BADGES_REFRESH } from "../lib/navBadges";
 import { can, usePanelAccess } from "../lib/panelAccess";
+import { itemText, useLoyaltyItem } from "../lib/loyaltyItem";
 import {
   BellRing, ChartColumn, Coffee, GraduationCap, HeartPulse, History, LayoutDashboard, LogOut,
   ChevronLeft, Menu, MessageSquare, Percent, QrCode, Scale, Settings, Sparkles, Trophy, Users, X,
@@ -49,7 +50,7 @@ const NAV_GROUPS = [
   {
     title: "Müşteriler",
     items: [
-      { to: "/mudavim", module: "customers", label: "Kahve Dostları", icon: Coffee },
+      { to: "/mudavim", module: "customers", get label() { return itemText("{Urun} Dostları"); }, icon: Coffee },
       { to: "/kullanicilar", module: "customers", label: "Kullanıcılar", icon: Users },
       { to: "/ogrenci-dogrulama", module: "students", label: "Öğrenci Doğrulama", icon: GraduationCap, badge: "students" },
       { to: "/seviye-indirimleri", module: "discounts", label: "Seviye İndirimleri", icon: Percent },
@@ -144,6 +145,7 @@ export default function Sidebar({ onLogout }) {
     health: allowed.health ? rawBadges.health : 0,
   };
   const badgeTotal = badges.feedback + badges.students + badges.health;
+  useLoyaltyItem(); // "{Urun} Dostları" etiketi ürün değişince yenilensin
   const groups = NAV_GROUPS.map((g) => ({
     ...g,
     items: g.items.filter((n) => can(access, n.module)),
