@@ -1,0 +1,190 @@
+@import "tailwindcss";
+@import "@fontsource-variable/playfair-display/wght.css";
+@import "@fontsource-variable/playfair-display/wght-italic.css";
+@import "@fontsource-variable/manrope/wght.css";
+
+/* Serenity Cafe tasarım tokenları (mobil uygulamadaki src/theme.js ile aynı) */
+@theme {
+  --color-green: #2d5925; /* Serenity Green — eylem, 7.4:1 cream */
+  --color-forest: #193b24; /* Deep Forest — başlık, koyu yüzey */
+  --color-sage: #78936a; /* yalnızca ikon / büyük metin */
+  --color-gold: #c5a46d; /* Soft Gold — dolgu, ASLA açık zeminde metin değil */
+  --color-gold-text: #7a5c28; /* açık zeminde altın metin, 5.6:1 */
+  --color-gold-light: #e3cb9a; /* koyu zeminde altın metin, 7.8:1 */
+  --color-cream: #f7f3ea; /* Warm Cream — sayfa zemini */
+  --color-oat: #efe6d5; /* latte bandı */
+  --color-olive: #233026; /* gövde metni, 12.5:1 */
+  --color-muted: #566557; /* ikincil metin, 5.6:1 cream / 5.0:1 oat */
+  --color-line: #dde5d8; /* Soft Border */
+  --color-espresso: #3b2b20; /* editoryal gövde */
+  --color-on-dark-muted: #b7c4b0; /* koyu zeminde ikincil, 6.8:1 */
+
+  --font-display: "Playfair Display Variable", Georgia, "Times New Roman", serif;
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html {
+    background: var(--color-cream);
+    color: var(--color-olive);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    min-height: 100dvh;
+    font-size: 16px;
+    line-height: 1.6;
+  }
+  ::selection {
+    background: var(--color-oat);
+    color: var(--color-forest);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-green);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+  footer :focus-visible,
+  .bg-forest :focus-visible,
+  .bg-green :focus-visible {
+    outline-color: var(--color-gold-light);
+  }
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+  summary {
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Eksik config alanları: "[… girilecek]" — kimse gerçek veri sanmasın */
+mark.todo,
+mark.todo-dark {
+  background: #f3ead7;
+  color: #7a3b1f;
+  outline: 1px dashed #a8432f;
+  outline-offset: 1px;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-weight: 700;
+}
+mark.todo-dark {
+  background: transparent;
+  color: var(--color-gold-light);
+  outline-color: var(--color-gold-light);
+}
+
+/* Yasal metinler (scripts/markdown.mjs çıktısı) */
+.legal {
+  color: var(--color-espresso);
+  font-size: 16.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.legal > * + * {
+  margin-top: 1em;
+}
+.legal h2 {
+  margin-top: 2.4em;
+  padding-top: 1.2em;
+  border-top: 1px solid var(--color-line);
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: clamp(1.45rem, 2.6vw, 1.85rem);
+  line-height: 1.2;
+  color: var(--color-forest);
+  scroll-margin-top: 90px;
+}
+.legal h2:first-child {
+  margin-top: 0;
+}
+.legal h3 {
+  margin-top: 1.8em;
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--color-olive);
+  scroll-margin-top: 90px;
+}
+.legal h4 {
+  margin-top: 1.4em;
+  font-weight: 700;
+}
+.legal ul,
+.legal ol {
+  padding-left: 1.4em;
+}
+.legal ul {
+  list-style: disc;
+}
+.legal ol {
+  list-style: decimal;
+}
+.legal li + li {
+  margin-top: 0.45em;
+}
+.legal li > ul,
+.legal li > ol {
+  margin-top: 0.45em;
+}
+.legal li::marker {
+  color: var(--color-green);
+}
+.legal strong {
+  font-weight: 700;
+  color: var(--color-olive);
+}
+.legal a {
+  color: var(--color-green);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-green) 40%, transparent);
+  text-underline-offset: 3px;
+}
+.legal a:hover {
+  text-decoration-color: var(--color-green);
+}
+.legal blockquote {
+  border-left: 3px solid var(--color-gold);
+  padding-left: 1em;
+  color: var(--color-muted);
+}
+.legal hr {
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+.legal code {
+  background: var(--color-oat);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  font-size: 0.92em;
+}
+
+@media print {
+  header,
+  footer,
+  nav,
+  aside,
+  .sr-only {
+    display: none !important;
+  }
+  .legal {
+    font-size: 11pt;
+  }
+}
