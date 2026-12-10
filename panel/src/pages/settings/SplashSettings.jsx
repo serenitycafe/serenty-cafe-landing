@@ -9,7 +9,7 @@ import { LoadState, ReadOnlyNote } from "./shared.jsx";
 // Ayarlar → Görünüm › Açılış & Karşılama (Koordinat SettingsPanel "splash" sekmesi birebir).
 //
 //   splash.config      { image_url, duration_ms, background_color }  → mobil src/components/SplashOverlay.js
-//   onboarding.config  { enabled, show_skip, auth_title, labels{continue,finish,skip}, slides[] }
+//   onboarding.config  { enabled, show_skip, auth_title, labels{swipe,continue,finish,skip}, slides[] }
 //                      → mobil src/app/onboarding.js (+ giriş ekranı başlığı)
 // Görseller Cloudflare R2'ye yüklenir (lib/media.js, modül "settings"); kaydedince
 // değiştirilen/kaldırılan eski görseller R2'den bırakılır.
@@ -27,7 +27,7 @@ const DEFAULT_ONBOARDING = {
   enabled: true,
   show_skip: true,
   auth_title: "Huzur Kartına hoş geldin",
-  labels: { continue: "Devam", finish: "Başlayalım", skip: "Atla" },
+  labels: { swipe: "Kaydır ve Başla", continue: "Devam", finish: "Başlayalım", skip: "Atla" },
   slides: [
     {
       title: "Acele etmeyenler\niçin bir **köşe**",
@@ -50,6 +50,7 @@ const DEFAULT_ONBOARDING = {
 const BUNDLED_PHOTOS = ["s3", "s1", "s4"];
 
 const ONBOARDING_LABEL_FIELDS = [
+  { key: "swipe", label: "İlk sayfa (kaydırma)", max: 24 },
   { key: "continue", label: "Ara sayfa butonu", max: 20 },
   { key: "finish", label: "Son sayfa butonu", max: 20 },
   { key: "skip", label: "Atla bağlantısı", max: 12 },
@@ -510,9 +511,21 @@ export default function SplashSettings() {
                           <span key={j} className={j === i ? "on" : ""} />
                         ))}
                       </div>
-                      <div className="ob-phone-btn">
-                        {i === onboarding.slides.length - 1 ? onboarding.labels.finish : onboarding.labels.continue}
-                      </div>
+                      {isFirst && onboarding.slides.length > 1 ? (
+                        <div className="ob-phone-btn ob-phone-swipe">
+                          <span className="ob-knob">
+                            <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                              <path d="M5 20C5 12 10 6 19 4c0 9-5 14-12 14" fill="none" stroke="#2D5925" strokeWidth="2.2" strokeLinecap="round" />
+                            </svg>
+                          </span>
+                          <span className="ob-swipe-label">{onboarding.labels.swipe}</span>
+                          <span className="ob-arrows"><i style={{ opacity: 0.35 }}>›</i><i style={{ opacity: 0.6 }}>›</i><i>›</i></span>
+                        </div>
+                      ) : (
+                        <div className="ob-phone-btn">
+                          {i === onboarding.slides.length - 1 ? onboarding.labels.finish : onboarding.labels.continue}
+                        </div>
+                      )}
                     </div>
                     <span className="splash-phone-cap">
                       Sayfa {i + 1}

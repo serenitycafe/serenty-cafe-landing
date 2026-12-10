@@ -1787,12 +1787,8 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
   if (section === "announcements") {
     return (
       <>
-        <Field label="Başlık" hint={count("title", 80)}>
-          {input("title", { maxLength: 80 })}
-        </Field>
-        <Field label="Metin" hint={count("text", 240)}>
-          {area("text", 3, { maxLength: 240 })}
-        </Field>
+        <Field label="Başlık">{input("title", { maxLength: 80 })}</Field>
+        <Field label="Metin">{area("text", 3, { maxLength: 240 })}</Field>
         <span className="ct-label">İkon</span>
         <div className="icon-picker">
           {ICON_OPTIONS.map((ic) => (
@@ -1818,7 +1814,6 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
             </div>
           </div>
         </div>
-        {active("Pasif duyuru uygulamada gösterilmez.")}
       </>
     );
   }
