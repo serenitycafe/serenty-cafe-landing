@@ -119,13 +119,15 @@ Git bağlantılı yayın (Workers Builds) → Worker → **Settings → Build**:
 2. **Build command:** `npm run build`
 3. **Deploy command:** `npx wrangler deploy`
 4. **Build variables:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (yalnız panel kullanır; derleme sırasında pakete girer, çalışma zamanı değişkeni olarak eklemek yetmez).
-5. **Domains & Routes:** `serenitycafetr.com` ve `www.serenitycafetr.com` (alan adı `site.config.mjs` → `siteUrl` ile aynı olmalı).
+5. **R2 bucket:** Cloudflare → R2 → **Create bucket** → adı `serenity-media` (konum: Automatic). Worker'a `wrangler.jsonc` → `r2_buckets` ile `MEDIA` adıyla bağlanır; S3 erişim anahtarı gerekmez, oluşturmayın.
+6. **Domains & Routes:** `serenitycafetr.com` ve `www.serenitycafetr.com` (alan adı `site.config.mjs` → `siteUrl` ile aynı olmalı).
 
 Elle yayın: `npx wrangler login`, ardından `npm run deploy`. Yerelde Cloudflare davranışıyla deneme: `npm run build && npm run cf:dev`.
 
 - Sitenin güvenlik ve önbellek başlıkları `public/_headers` dosyasındadır (HSTS, CSP, X-Frame-Options, Permissions-Policy, nosniff, Referrer-Policy).
 - `/serenity-p` istekleri `worker/index.js` kodundan geçer: bilinmeyen panel adresleri panelin `index.html`'ine düşer, panele kendi güvenlik başlıkları (Supabase bağlantısına izin veren CSP, `X-Robots-Tag: noindex`) eklenir.
 - Bulunamayan site adreslerinde `404.html` gösterilir.
+- Görseller (R2, `worker/media.js`): panel `POST /serenity-p/api/media?module=…&id=…` ile yükler (oturum token'ı + `has_panel_perm(modül, düzenleme)` yetkisi, en çok 5 MB, yalnız JPG/PNG/WebP, tür dosyanın baytlarından doğrulanır). Herkes `https://serenitycafetr.com/media/<modül>/<dosya>` adresinden okur (1 yıl önbellek). Eski Supabase Storage (`public-media`) görselleri çalışmaya devam eder.
 
 ## Dosya yapısı
 
@@ -133,6 +135,7 @@ Elle yayın: `npx wrangler login`, ardından `npm run deploy`. Yerelde Cloudflar
 site.config.mjs            işletme, şirket, uygulama ve menü bilgileri (tek kaynak)
 wrangler.jsonc             Cloudflare Worker ayarları
 worker/index.js            panel (/serenity-p) yönlendirmesi ve başlıkları
+worker/media.js            görsel yükleme/sunma (Cloudflare R2)
 public/_headers            sitenin güvenlik ve önbellek başlıkları
 scripts/legal.mjs          yasal metin yükleyici (site + mobil seed)
 scripts/markdown.mjs       bağımlılıksız Markdown → HTML

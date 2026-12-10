@@ -65,7 +65,7 @@ export default function FeedbackPanel() {
 
   return (
     <div className={"wrap wide fb-page" + (openId ? " has-open" : "")}>
-      <PageHead icon={MessageSquare} title="Görüş & öneri" sub="Müşterilerin puan ve mesajları. Yanıtın müşteriye uygulama bildirimi olarak gider." />
+      <PageHead icon={MessageSquare} title="Öneri & Şikayet" sub="Müşterilerin puan ve mesajları. Yanıtın müşteriye uygulama bildirimi olarak gider." />
       <div className="filter-bar">
         <select className="filter-select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Durum">
           <option value="">Tüm durumlar</option>

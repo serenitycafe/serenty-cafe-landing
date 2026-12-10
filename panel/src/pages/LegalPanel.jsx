@@ -1,16 +1,59 @@
-import { useEffect, useState } from "react";
-import { Info, Scale, Plus, Save } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Braces, Info, Plus, Save } from "lucide-react";
 import { errText } from "../lib/api";
 import { useCrud } from "../lib/hooks";
 import { useCan } from "../lib/panelAccess";
 import { fmtDateTime, ID_RE, resolveId } from "../lib/format";
 import MarkdownEditor from "../components/MarkdownEditor.jsx";
 import SettingsForm from "../components/SettingsForm.jsx";
+import { validateCompanyInfo } from "../components/SiteInfo.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { Empty, ErrorBox, Field, Loading, Modal, PageHead, Pill, Switch, useConfirm } from "../components/ui.jsx";
 
-/** public.legal_fill() ile aynı liste. */
-const PLACEHOLDERS = ["company.legalName", "company.address", "company.email", "company.phone", "company.taxOffice", "company.taxNumber", "siteUrl", "app.name"];
+/**
+ * Yasal metin değişkenleri — public.legal_fill() ile AYNI liste.
+ * [yer tutucu, company.info alanı, etiket, en fazla karakter, boşken ne kullanılır]
+ */
+const VARS = [
+  ["company.legalName", "legalName", "Ticari unvan / ad soyad", 160, "Boşsa metinde “[Ticari unvan girilecek]” yazar"],
+  ["company.tradeName", "tradeName", "İşletme adı", 80, "Boşsa işletme bilgilerindeki ad"],
+  ["company.address", "address", "Açık adres", 240, "Boşsa işletme bilgilerindeki adres"],
+  ["company.email", "email", "E-posta", 120, "KVKK ve hesap silme talepleri"],
+  ["company.phone", "phone", "Telefon", 30, "Boşsa işletme bilgilerindeki telefon"],
+  ["company.taxOffice", "taxOffice", "Vergi dairesi", 80, "Antakya"],
+  ["company.taxNumber", "taxNumber", "Vergi / T.C. kimlik no", 11, "10 veya 11 hane"],
+  ["siteUrl", "siteUrl", "Web sitesi", 120, "https://serenitycafetr.com"],
+  ["app.name", "appName", "Uygulama adı", 60, "Serenity Cafe"],
+];
+
+/** Değişkenlerin değerleri (company.info) — her satırda değer girişi + metne ekle. */
+function VariableRows({ value, onChange, disabled, onInsert, canInsert }) {
+  const v = value && typeof value === "object" ? value : {};
+  return (
+    <div className="var-list">
+      {VARS.map(([ph, k, label, max, hint]) => (
+        <div key={ph} className="var-row">
+          <label className="var-meta" htmlFor={`lv-${k}`}>
+            <b>{label}</b>
+            <code>{`{{${ph}}}`}</code>
+          </label>
+          <input
+            id={`lv-${k}`}
+            value={v[k] || ""}
+            maxLength={max}
+            placeholder={hint}
+            disabled={disabled}
+            inputMode={k === "taxNumber" ? "numeric" : k === "email" ? "email" : undefined}
+            onChange={(e) => onChange({ ...v, [k]: k === "taxNumber" ? e.target.value.replace(/\D/g, "") : e.target.value })}
+          />
+          <button type="button" className="mini-btn" onClick={() => onInsert(ph)} disabled={!canInsert} title="İmlecin olduğu yere ekler">
+            <Plus size={13} aria-hidden="true" /> Metne ekle
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function LegalPanel() {
   const canEdit = useCan("legal", true);
@@ -21,6 +64,23 @@ export default function LegalPanel() {
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
+  const bodyRef = useRef(null);
+
+  // Yer tutucuyu editörde imlecin olduğu yere ekler (seçili metnin yerine geçer).
+  function insertVar(ph) {
+    if (!draft || !canEdit) return;
+    const token = `{{${ph}}}`;
+    const el = bodyRef.current;
+    const text = draft.body_md || "";
+    const start = el ? el.selectionStart : text.length;
+    const end = el ? el.selectionEnd : text.length;
+    setDraft({ ...draft, body_md: text.slice(0, start) + token + text.slice(end) });
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(start + token.length, start + token.length);
+    });
+  }
 
   const doc = crud.rows.find((d) => d.slug === active) || null;
   useEffect(() => {
@@ -72,8 +132,7 @@ export default function LegalPanel() {
   return (
     <div className="wrap wide">
       <PageHead
-        icon={Scale}
-        title="Yasal metinler"
+        title="Yasal"
         sub="Kullanım koşulları, gizlilik politikası, KVKK aydınlatma metni ve diğerleri — uygulamada Markdown olarak gösterilir."
         actions={
           canEdit && (
@@ -86,14 +145,9 @@ export default function LegalPanel() {
       <div className="note-box" role="note">
         <Info size={16} aria-hidden="true" />
         <span>
-          Burada yayımlanan metin yaklaşık 1 dakika içinde hem uygulamada hem web sitesinde görünür. Şirket bilgilerini elle yazma; şu yer tutucuları kullan,
-          <b>İçerik → Şirket bilgileri</b> sayfasındaki değerlerle doldurulur: {PLACEHOLDERS.map((p, i) => (
-            <span key={p}>
-              {i ? ", " : ""}
-              <code>{`{{${p}}}`}</code>
-            </span>
-          ))}
-          . Koşullarda esaslı bir değişiklik yaptıysan aşağıdaki <b>legal.terms_version</b> değerini artır: uygulama, kullanıcılardan yeniden onay ister.
+          Burada yayımlanan metin yaklaşık 1 dakika içinde hem uygulamada hem web sitesinde görünür. Şirket bilgilerini metne elle yazma:
+          editörün üstündeki <b>değişkenleri</b> kullan, değerlerini aşağıdaki <b>Değişkenler</b> bölümünden gir. Koşullarda esaslı bir değişiklik
+          yaptıysan <b>Onay sürümü</b>nü artır: uygulama, kullanıcılardan yeniden onay ister.
         </span>
       </div>
       <ErrorBox error={crud.error} onRetry={crud.reload} />
@@ -128,7 +182,27 @@ export default function LegalPanel() {
                   <small>{doc.published_at ? `Yayın: ${fmtDateTime(doc.published_at)}` : "Yayımlanmadı"}</small>
                 </div>
               </div>
-              <MarkdownEditor value={draft.body_md} onChange={(v) => setDraft({ ...draft, body_md: v })} readOnly={!canEdit} placeholder="# Başlık\n\nMetin…" />
+              <MarkdownEditor
+                value={draft.body_md}
+                onChange={(v) => setDraft({ ...draft, body_md: v })}
+                readOnly={!canEdit}
+                placeholder="# Başlık\n\nMetin…"
+                textareaRef={bodyRef}
+                toolbar={
+                  canEdit && (
+                    <div className="var-bar" role="group" aria-label="Değişken ekle">
+                      <span className="var-bar-label">
+                        <Braces size={14} aria-hidden="true" /> Değişken ekle
+                      </span>
+                      {VARS.map(([ph, , label]) => (
+                        <button key={ph} type="button" className="var-chip" onClick={() => insertVar(ph)} title={`{{${ph}}}`}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )
+                }
+              />
               <div className="legal-foot">
                 <Switch label="Uygulamada ve sitede göster" checked={draft.is_active} disabled={!canEdit} onChange={(v) => setDraft({ ...draft, is_active: v })} />
                 {canEdit && (
@@ -142,6 +216,19 @@ export default function LegalPanel() {
         </div>
       )}
       <div className="legal-settings">
+        <SettingsForm
+          title="Değişkenler"
+          sub="Metindeki {{…}} yer tutucuları bu değerlerle doldurulur (web sitesinin alt bilgisi ve İletişim sayfası da aynı bilgileri kullanır). Boş bırakılan değer metinde “[… girilecek]” olarak görünür. Kaydedince ~1 dakikada yansır."
+          fields={[
+            {
+              key: "company.info",
+              label: "Şirket bilgileri",
+              wide: true,
+              validate: validateCompanyInfo,
+              render: (v, set, { disabled }) => <VariableRows value={v} onChange={set} disabled={disabled} onInsert={insertVar} canInsert={canEdit && !!draft} />,
+            },
+          ]}
+        />
         <SettingsForm
           title="Onay sürümü"
           sub="Kullanıcının onayladığı koşulların sürümü. Bu değer değişince uygulama herkesten koşulları yeniden onaylamasını ister."

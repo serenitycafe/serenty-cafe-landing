@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Ban, Download, RefreshCw, Search, SlidersHorizontal, Ticket, Trash2, UserCheck, Users } from "lucide-react";
+import { Ban, Download, RefreshCw, Search, SlidersHorizontal, Ticket, Trash2, UserCheck } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { errText, invokeFn, rpc, unwrap } from "../lib/api";
 import { useAsync, useDebounced } from "../lib/hooks";
@@ -30,12 +30,13 @@ export function TierBadge({ tierId, tiers }) {
   );
 }
 
-export default function Customers() {
+export default function Customers({ mode = "users" }) {
+  const friends = mode === "friends";
   const access = usePanelAccess();
   const tiers = useTiers();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
-  const [sort, setSort] = useState("recent");
+  const [sort, setSort] = useState(friends ? "coffee" : "recent");
   const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState(null);
   const debounced = useDebounced(search.trim(), 350);
@@ -70,9 +71,12 @@ export default function Customers() {
   return (
     <div className="wrap wide">
       <PageHead
-        icon={Users}
-        title="Müşteriler"
-        sub="Ad, e-posta, telefon ya da 6 haneli üye numarasıyla ara. Satıra tıklayınca müşteri geçmişi ve düzeltme işlemleri açılır."
+        title={friends ? "Kahve Dostları" : "Kullanıcılar"}
+        sub={
+          friends
+            ? "Huzur Kartı sahipleri, en çok kahve içenden başlayarak. Satıra tıklayınca yaprak geçmişi, kuponlar ve düzeltme işlemleri açılır."
+            : "Uygulamaya kayıtlı tüm hesaplar. Ad, e-posta, telefon ya da 6 haneli üye numarasıyla ara; satıra tıklayınca hesap ayrıntıları açılır."
+        }
         actions={
           <>
             <button type="button" className="btn-secondary" onClick={exportCsv} disabled={!rows.length}>

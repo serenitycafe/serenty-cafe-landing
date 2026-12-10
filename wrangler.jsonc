@@ -30,5 +30,8 @@
       "!/robots.txt"
     ]
   },
+  // Panelden yüklenen görseller (menü, kampanya, içerik, bildirim…): https://<alan adı>/media/<modül>/<dosya>
+  // Bucket Cloudflare panelinde oluşturulur: R2 → Create bucket → serenity-media. Erişim anahtarı gerekmez.
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "serenity-media" }],
   "observability": { "enabled": true }
 }

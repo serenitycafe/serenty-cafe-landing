@@ -17,7 +17,15 @@ export default defineConfig({
   envDir: ROOT,
   plugins: [react()],
   // Edge function CORS (PANEL_ORIGINS) varsayılan olarak 5173 (dev) ve 4173 (preview) portlarına izin verir.
-  server: { port: 5173 },
+  // Görsel yükleme/okuma worker'da (R2) çalışır: `npm run dev:panel` sırasında `npm run cf:dev`
+  // (wrangler dev, :8787) açıksa bu istekler ona aktarılır.
+  server: {
+    port: 5173,
+    proxy: {
+      "/serenity-p/api": "http://localhost:8787",
+      "/media": "http://localhost:8787",
+    },
+  },
   preview: { port: 4173 },
   build: {
     outDir: resolve(ROOT, "dist/serenity-p"),

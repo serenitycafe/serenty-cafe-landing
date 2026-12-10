@@ -1,10 +1,8 @@
-import { Sprout } from "lucide-react";
 import { useCrud } from "../lib/hooks";
 import { useCan } from "../lib/panelAccess";
 import { ID_RE, resolveId } from "../lib/format";
 import { ACHIEVEMENT_METRICS } from "../lib/constants";
 import CrudSection, { ActivePill, IdField } from "../components/CrudSection.jsx";
-import SettingsForm from "../components/SettingsForm.jsx";
 import { Field, PageHead, Switch } from "../components/ui.jsx";
 
 export default function LoyaltyPanel() {
@@ -13,11 +11,10 @@ export default function LoyaltyPanel() {
   const achievements = useCrud("achievements", { order: [["sort", true]] });
 
   return (
-    <div className="wrap">
+    <div className="wrap wide">
       <PageHead
-        icon={Sprout}
-        title="Sadakat"
-        sub="Huzur Kartı: her kahve bir yaprak, kart dolunca bir kahve bizden. Üyelik seviyesi müşterinin toplam kahve sayısına göre hesaplanır."
+        title="Seviyeler & Rozetler"
+        sub="Üyelik seviyesi müşterinin toplam kahve sayısına göre hesaplanır; rozetler profilde görünür. Huzur Kartı kuralları Ayarlar → Sadakat & Kampanya'da."
       />
 
       <div className="level-journey" aria-label="Seviye yolculuğu">
@@ -31,27 +28,6 @@ export default function LoyaltyPanel() {
             </div>
           ))}
       </div>
-
-      <SettingsForm
-        title="Huzur Kartı ve kasa QR kuralları"
-        fields={[
-          { key: "loyalty.stamp_goal", label: "Ücretsiz kahve için yaprak", type: "int", min: 1, max: 50, hint: "Uygulamada kart bu kadar yaprakla dolar." },
-          { key: "loyalty.welcome_stamps", label: "Yeni üyeye hoş geldin yaprağı", type: "int", min: 0, max: 10 },
-          { key: "loyalty.qr_ttl_seconds", label: "Kasa QR geçerlilik süresi (sn)", type: "int", min: 30, max: 900, is_public: false },
-          { key: "loyalty.max_stamps_per_qr", label: "Tek QR ile en fazla yaprak", type: "int", min: 1, max: 10, is_public: false },
-          { key: "loyalty.max_qr_per_day", label: "Müşteri başı günlük en fazla yaprak okutma", type: "int", min: 1, max: 100, is_public: false },
-          { key: "loyalty.birthday_notification", label: "Doğum günü kutlama bildirimi", type: "bool", is_public: false, hint: "Doğum gününde sabah 10:00 civarı tek bildirim gider." },
-        ]}
-      />
-
-      <SettingsForm
-        title="Davet ve kahve hediyesi"
-        fields={[
-          { key: "referral.reward_stamps", label: "Davet ödülü (yaprak, iki tarafa)", type: "int", min: 0, max: 10, hint: "Davet edilen ilk kahvesini aldığında verilir." },
-          { key: "referral.window_days", label: "Davet kodu girme süresi (gün)", type: "int", min: 1, max: 90 },
-          { key: "gift.enabled", label: "Ücretsiz kahveyi arkadaşa hediye etme", type: "bool", hint: "Üye numarasıyla bir arkadaşın kartına kahve gönderilir." },
-        ]}
-      />
 
       <CrudSection
         title="Üyelik seviyeleri"

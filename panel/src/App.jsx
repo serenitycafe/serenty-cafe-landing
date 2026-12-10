@@ -1,64 +1,29 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { setWriteAllowed, supabase, supabaseConfigured } from "./lib/supabase";
-import { can, fetchPanelAccess, firstAllowedPath, isAdmin, moduleOf, PanelAccessContext } from "./lib/panelAccess";
+import { fetchPanelAccess, firstAllowedPath, PanelAccessContext } from "./lib/panelAccess";
 import Sidebar from "./components/Sidebar.jsx";
+import Hub, { Guard } from "./components/Hub.jsx";
+import { HUBS } from "./components/nav.jsx";
 import { ToastProvider } from "./components/Toast.jsx";
 import { ConfirmProvider } from "./components/ui.jsx";
 
 // Route bazlı kod bölme: her sayfa ayrı chunk olur, yalnız açılınca indirilir.
+// Sekmeli sayfalar (QR Ekranı, Anasayfa İçeriği, Analiz, Ayarlar) components/nav.jsx'te.
 const Login = lazy(() => import("./pages/Login.jsx"));
-const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
-const QRScreen = lazy(() => import("./pages/QRScreen.jsx"));
-const Activity = lazy(() => import("./pages/ActivityPanel.jsx"));
 const Customers = lazy(() => import("./pages/Customers.jsx"));
 const Loyalty = lazy(() => import("./pages/LoyaltyPanel.jsx"));
-const Analytics = lazy(() => import("./pages/AnalyticsPanel.jsx"));
-const MenuPanel = lazy(() => import("./pages/MenuPanel.jsx"));
-const Campaigns = lazy(() => import("./pages/CampaignsPanel.jsx"));
-const Content = lazy(() => import("./pages/ContentPanel.jsx"));
 const Wheel = lazy(() => import("./pages/WheelPanel.jsx"));
 const Games = lazy(() => import("./pages/GamesPanel.jsx"));
 const Notifications = lazy(() => import("./pages/NotificationsPanel.jsx"));
 const Feedback = lazy(() => import("./pages/FeedbackPanel.jsx"));
 const Legal = lazy(() => import("./pages/LegalPanel.jsx"));
-const Settings = lazy(() => import("./pages/SettingsPanel.jsx"));
-const PanelUsers = lazy(() => import("./pages/PanelUsersPanel.jsx"));
-const Audit = lazy(() => import("./pages/AuditPanel.jsx"));
 
 function PageFallback() {
   return (
     <div className="loading" role="status" aria-label="Yükleniyor">
       <div className="spinner" />
     </div>
-  );
-}
-
-// Rota koruması: modülü görme yetkisi yoksa açabildiği ilk sayfaya gönderir; yalnız
-// görüntüleme yetkisi varsa üstte uyarı gösterir ve tablolara yazmayı istemcide de
-// kapatır (lib/supabase.js → setWriteAllowed). Asıl kontrol sunucuda (RLS + RPC).
-function Guard({ access, module, adminOnly, children }) {
-  const allowed = adminOnly ? isAdmin(access) : can(access, module);
-  const meta = moduleOf(module);
-  const editableModule = adminOnly ? true : meta?.editable !== false;
-  const editable = adminOnly ? isAdmin(access) : can(access, module, true) || !editableModule;
-  useLayoutEffect(() => {
-    setWriteAllowed(editable);
-  }, [editable]);
-  if (!allowed) return <Navigate to={firstAllowedPath(access)} replace />;
-  return (
-    <>
-      {editableModule && !editable && (
-        <div className="readonly-banner" role="status">
-          {meta?.viewNote || (
-            <>
-              Bu sayfada yalnız <b>görüntüleme</b> yetkin var — değişiklikler kaydedilmez.
-            </>
-          )}
-        </div>
-      )}
-      {children}
-    </>
   );
 }
 
@@ -121,11 +86,7 @@ export default function App() {
     );
   }
 
-  const guard = (module, el, adminOnly = false) => (
-    <Guard access={access} module={module} adminOnly={adminOnly}>
-      {el}
-    </Guard>
-  );
+  const page = (module, el) => <Guard module={module}>{el}</Guard>;
 
   return (
     <PanelAccessContext.Provider value={access}>
@@ -139,23 +100,27 @@ export default function App() {
             <main className="app-main" id="main">
               <Suspense fallback={<PageFallback />}>
                 <Routes>
-                  <Route path="/" element={guard("dashboard", <Dashboard />)} />
-                  <Route path="/kasa" element={guard("qr", <QRScreen />)} />
-                  <Route path="/hareketler" element={guard("activity", <Activity />)} />
-                  <Route path="/musteriler" element={guard("customers", <Customers />)} />
-                  <Route path="/sadakat" element={guard("loyalty", <Loyalty />)} />
-                  <Route path="/analiz" element={guard("analytics", <Analytics />)} />
-                  <Route path="/menu" element={guard("menu", <MenuPanel />)} />
-                  <Route path="/kampanyalar" element={guard("campaigns", <Campaigns />)} />
-                  <Route path="/icerik" element={guard("content", <Content />)} />
-                  <Route path="/cark" element={guard("wheel", <Wheel />)} />
-                  <Route path="/oyunlar" element={guard("games", <Games />)} />
-                  <Route path="/bildirimler" element={guard("notifications", <Notifications />)} />
-                  <Route path="/gorus" element={guard("feedback", <Feedback />)} />
-                  <Route path="/yasal" element={guard("legal", <Legal />)} />
-                  <Route path="/ayarlar" element={guard("settings", <Settings />)} />
-                  <Route path="/panel-kullanicilari" element={guard(null, <PanelUsers />, true)} />
-                  <Route path="/denetim" element={guard("audit", <Audit />)} />
+                  <Route path="/" element={<Navigate to={firstAllowedPath(access)} replace />} />
+                  {Object.entries(HUBS).flatMap(([id, h]) => [
+                    ...h.tabs.map((t) => <Route key={t.path} path={t.path} element={<Hub {...h} active={t.key} />} />),
+                    h.tabs.some((t) => t.path === h.base) ? null : <Route key={h.base} path={h.base} element={<Hub {...h} active={null} />} />,
+                  ]).filter(Boolean)}
+                  <Route path="/gorus" element={page("feedback", <Feedback />)} />
+                  <Route path="/bildirimler" element={page("notifications", <Notifications />)} />
+                  <Route path="/kahve-dostlari" element={page("customers", <Customers key="friends" mode="friends" />)} />
+                  <Route path="/kullanicilar" element={page("customers", <Customers key="users" mode="users" />)} />
+                  <Route path="/seviyeler" element={page("loyalty", <Loyalty />)} />
+                  <Route path="/cark" element={page("wheel", <Wheel />)} />
+                  <Route path="/oyunlar" element={page("games", <Games />)} />
+                  <Route path="/yasal" element={page("legal", <Legal />)} />
+                  {/* Eski adresler (yer imleri) */}
+                  <Route path="/hareketler" element={<Navigate to="/kasa/hareketler" replace />} />
+                  <Route path="/musteriler" element={<Navigate to="/kahve-dostlari" replace />} />
+                  <Route path="/sadakat" element={<Navigate to="/seviyeler" replace />} />
+                  <Route path="/menu" element={<Navigate to="/icerik/menu" replace />} />
+                  <Route path="/kampanyalar" element={<Navigate to="/icerik" replace />} />
+                  <Route path="/panel-kullanicilari" element={<Navigate to="/ayarlar/panel-kullanicilari" replace />} />
+                  <Route path="/denetim" element={<Navigate to="/ayarlar/denetim" replace />} />
                   <Route path="*" element={<Navigate to={firstAllowedPath(access)} replace />} />
                 </Routes>
               </Suspense>

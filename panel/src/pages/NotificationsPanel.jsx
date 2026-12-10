@@ -124,7 +124,7 @@ export default function NotificationsPanel() {
 
   return (
     <div className="wrap wide">
-      <PageHead icon={Bell} title="Bildirimler" sub="Uygulama içi bildirim ve anlık (push) bildirim gönder. Hedef kitleyi daraltabilir, ileri bir tarihe zamanlayabilirsin." />
+      <PageHead icon={Bell} title="Bildirim Gönder" sub="Uygulama içi bildirim ve anlık (push) bildirim gönder. Hedef kitleyi daraltabilir, ileri bir tarihe zamanlayabilirsin." />
       <Tabs
         value={tab}
         onChange={setTab}

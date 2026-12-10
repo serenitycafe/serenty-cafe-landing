@@ -14,6 +14,9 @@ const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefine
 
 export const liveConfigured = Boolean(SUPABASE_URL && SUPABASE_KEY);
 
+/** Worker'ın kullandığı Supabase adresi ve herkese açık (anon) anahtar. */
+export const supabaseConfig = { url: SUPABASE_URL ?? "", anonKey: SUPABASE_KEY ?? "" };
+
 type LegalRow = { slug: string; title: string; body_md: string; version: string; published_at: string; sort: number };
 
 /** Supabase'den gelen ham veri (JSON olarak önbelleğe alınabilir). null = alınamadı. */

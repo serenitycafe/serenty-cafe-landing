@@ -19,6 +19,8 @@
 import { applySiteData, fetchRemote, liveConfigured, renderDocument, siteDataFrom, sitemapXml } from "../dist-ssr/entry-server.js";
 import shell from "../dist-ssr/shell.html";
 import SITE_HEADERS from "../dist-ssr/site-headers.json";
+import { MEDIA_API, MEDIA_GC_API, MEDIA_PREFIX, mediaApi, serveMedia } from "./media.js";
+import { mediaGc } from "./media-gc.js";
 
 const PANEL = "/serenity-p";
 
@@ -128,6 +130,10 @@ async function serveSite(request, env, ctx, url) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // Görseller (R2): /media/… okuma, /serenity-p/api/media yükleme/silme — bkz. worker/media.js
+    if (url.pathname.startsWith(MEDIA_PREFIX)) return serveMedia(request, env, url);
+    if (url.pathname === MEDIA_API) return mediaApi(request, env, url);
+    if (url.pathname === MEDIA_GC_API) return mediaGc(request, env);
     if (isPanel(url.pathname)) return servePanel(request, env, url);
     // "/menu" gibi sonu "/" olmayan sayfa adresleri: Cloudflare'in varsayılanı gibi "/menu/"e yönlendir.
     if (!url.pathname.endsWith("/") && !hasExtension(url.pathname)) {

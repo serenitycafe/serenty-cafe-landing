@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Lock, Plus, RotateCcw, Save, Search, Settings } from "lucide-react";
+import { Lock, Plus, RotateCcw, Save, Search } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { errText, saveRow, unwrap } from "../lib/api";
 import { useAsync } from "../lib/hooks";
 import { can, canEditSetting, settingModule, usePanelAccess } from "../lib/panelAccess";
-import SettingsForm from "../components/SettingsForm.jsx";
 import { fmtRel } from "../lib/format";
 import { useToast } from "../components/Toast.jsx";
 import { Empty, ErrorBox, Field, Loading, Modal, PageHead, Pill, Section, Switch } from "../components/ui.jsx";
@@ -13,6 +12,7 @@ const GROUPS = {
   app: "Uygulama",
   business: "İşletme",
   home: "Ana sayfa",
+  company: "Şirket",
   loyalty: "Sadakat & QR",
   referral: "Davet",
   gift: "Hediye",
@@ -21,9 +21,9 @@ const GROUPS = {
   legal: "Yasal",
 };
 const MODULE_LABEL = { loyalty: "Sadakat", wheel: "Günün Çarkı", games: "Oyunlar", content: "İçerik", legal: "Yasal metinler", settings: "Ayarlar" };
-const SEMVER = /^\d+\.\d+\.\d+$/;
+export const SEMVER = /^\d+\.\d+\.\d+$/;
 
-function PlatformPair({ value, onChange, disabled, kind }) {
+export function PlatformPair({ value, onChange, disabled, kind }) {
   const v = value && typeof value === "object" ? value : {};
   const ph = kind === "version" ? { ios: "1.0.0", android: "1.0.0" } : { ios: "https://apps.apple.com/…", android: "https://play.google.com/store/apps/details?id=…" };
   return (
@@ -190,9 +190,8 @@ export default function SettingsPanel() {
   return (
     <div className="wrap wide">
       <PageHead
-        icon={Settings}
-        title="Ayarlar"
-        sub="Uygulamanın tüm yapılandırma değerleri. Çoğu ayar ilgili modül sayfasında daha rahat düzenlenir; burası gelişmiş görünümdür. Bir ayarı, ait olduğu modülde düzenleme yetkin varsa değiştirebilirsin."
+        title="Gelişmiş"
+        sub="Uygulamanın tüm yapılandırma değerleri (ham görünüm). Çoğu ayar ilgili sekmede daha rahat düzenlenir. Bir ayarı, ait olduğu modülde düzenleme yetkin varsa değiştirebilirsin."
         actions={
           isSettingsEditor && (
             <button type="button" className="btn-secondary" onClick={() => setCreating(true)}>
@@ -200,36 +199,6 @@ export default function SettingsPanel() {
             </button>
           )
         }
-      />
-      <SettingsForm
-        title="Uygulama sürümü ve mağazalar"
-        sub="Uygulamanın sürümü en düşük sürümün altındaysa kullanıcı güncellemeye yönlendirilir."
-        fields={[
-          {
-            key: "app.min_version",
-            label: "Zorunlu güncelleme için en düşük sürüm",
-            wide: true,
-            validate: (v) => (["ios", "android"].every((k) => !v?.[k] || SEMVER.test(v[k])) ? null : "Sürüm 1.2.3 biçiminde olmalı."),
-            render: (v, set, { disabled }) => (
-              <div className="field">
-                <span className="field-label">Zorunlu güncelleme için en düşük sürüm</span>
-                <PlatformPair kind="version" value={v} onChange={set} disabled={disabled} />
-              </div>
-            ),
-          },
-          {
-            key: "app.store_urls",
-            label: "Mağaza bağlantıları",
-            wide: true,
-            validate: (v) => (["ios", "android"].every((k) => !v?.[k] || /^https:\/\//.test(v[k])) ? null : "Mağaza bağlantıları https:// ile başlamalı."),
-            render: (v, set, { disabled }) => (
-              <div className="field">
-                <span className="field-label">Mağaza bağlantıları</span>
-                <PlatformPair kind="url" value={v} onChange={set} disabled={disabled} />
-              </div>
-            ),
-          },
-        ]}
       />
       {creating && (
         <NewSetting

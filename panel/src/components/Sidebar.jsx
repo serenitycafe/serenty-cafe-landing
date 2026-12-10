@@ -3,13 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { NAV_BADGES_REFRESH } from "../lib/navBadges";
 import { can, isAdmin, usePanelAccess } from "../lib/panelAccess";
-import { getStoredTheme, setTheme } from "../lib/theme";
-import Wordmark from "./Wordmark.jsx";
-import {
-  BellRing, BookOpenCheck, ChartColumn, ChevronLeft, Coffee, FerrisWheel, Gamepad2, History, LayoutDashboard,
-  LogOut, Megaphone, Menu, MessageSquare, Moon, Newspaper, QrCode, Scale, ScrollText, Settings, ShieldCheck, Sprout,
-  Sun, Users, X,
-} from "lucide-react";
+import { getStoredTheme, resolveTheme, setTheme } from "../lib/theme";
+import { tabVisible } from "./Hub.jsx";
+import { HUBS, NAV_GROUPS } from "./nav.jsx";
+import { ChevronLeft, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 
 // Masaüstünde sidebar daraltılabilir (yalnız ikonlar); tercih tarayıcıda hatırlanır.
 const COLLAPSE_KEY = "serenity.sidebarCollapsed";
@@ -21,53 +18,6 @@ function readCollapsed() {
   }
 }
 if (readCollapsed()) document.documentElement.dataset.sidebar = "collapsed";
-
-// module: lib/panelAccess.js → PANEL_MODULES anahtarı; adminOnly: yalnız yönetici.
-// badge: bekleyen iş sayacı anahtarı.
-const NAV_GROUPS = [
-  {
-    title: "Operasyon",
-    items: [
-      { to: "/", module: "dashboard", label: "Gösterge Paneli", icon: LayoutDashboard, end: true },
-      { to: "/kasa", module: "qr", label: "Kasa QR", icon: QrCode },
-      { to: "/hareketler", module: "activity", label: "Kasa Hareketleri", icon: History },
-    ],
-  },
-  {
-    title: "Müşteriler",
-    items: [
-      { to: "/musteriler", module: "customers", label: "Müşteriler", icon: Users },
-      { to: "/sadakat", module: "loyalty", label: "Sadakat", icon: Sprout },
-      { to: "/analiz", module: "analytics", label: "Analiz", icon: ChartColumn },
-    ],
-  },
-  {
-    title: "İçerik",
-    items: [
-      { to: "/menu", module: "menu", label: "Menü", icon: Coffee },
-      { to: "/kampanyalar", module: "campaigns", label: "Kampanyalar", icon: Megaphone },
-      { to: "/icerik", module: "content", label: "İçerik", icon: Newspaper },
-      { to: "/cark", module: "wheel", label: "Günün Çarkı", icon: FerrisWheel },
-      { to: "/oyunlar", module: "games", label: "Oyunlar", icon: Gamepad2 },
-    ],
-  },
-  {
-    title: "İletişim",
-    items: [
-      { to: "/bildirimler", module: "notifications", label: "Bildirimler", icon: BellRing },
-      { to: "/gorus", module: "feedback", label: "Görüş & Öneri", icon: MessageSquare, badge: "feedback" },
-      { to: "/yasal", module: "legal", label: "Yasal Metinler", icon: Scale },
-    ],
-  },
-  {
-    title: "Sistem",
-    items: [
-      { to: "/ayarlar", module: "settings", label: "Ayarlar", icon: Settings },
-      { to: "/panel-kullanicilari", adminOnly: true, label: "Panel Kullanıcıları", icon: ShieldCheck },
-      { to: "/denetim", module: "audit", label: "Denetim Kaydı", icon: ScrollText },
-    ],
-  },
-];
 
 const BADGE_SOURCES = {
   feedback: { module: "feedback", query: () =>
@@ -124,12 +74,18 @@ export default function Sidebar({ onLogout }) {
   const badgeTotal = Object.values(badges).reduce((a, b) => a + b, 0);
   const groups = NAV_GROUPS.map((g) => ({
     ...g,
-    items: g.items.filter((n) => (n.adminOnly ? isAdmin(access) : can(access, n.module))),
+    items: g.items.filter((n) => (n.hub ? HUBS[n.hub].tabs.some((t) => tabVisible(access, t)) : n.adminOnly ? isAdmin(access) : can(access, n.module))),
   })).filter((g) => g.items.length);
 
   useEffect(() => {
     setOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    const on = (e) => setThemeState(e.detail);
+    window.addEventListener("serenity-theme-change", on);
+    return () => window.removeEventListener("serenity-theme-change", on);
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -160,7 +116,7 @@ export default function Sidebar({ onLogout }) {
     onLogout?.();
   }
 
-  const nextTheme = theme === "dark" ? "light" : "dark";
+  const nextTheme = resolveTheme(theme) === "dark" ? "light" : "dark";
 
   return (
     <>
@@ -175,8 +131,7 @@ export default function Sidebar({ onLogout }) {
           {!open && badgeTotal > 0 && <span className="hamburger-dot" aria-hidden="true" />}
         </button>
         <span className="topbar-brand">
-          <img className="topbar-logo" src={`${import.meta.env.BASE_URL}logo-sm.png`} alt="" />
-          <Wordmark small />
+          <img className="topbar-logo" src={`${import.meta.env.BASE_URL}logo-sm.png`} alt="Serenity Cafe" />
         </span>
         <span className="topbar-spacer" />
       </header>
@@ -185,11 +140,7 @@ export default function Sidebar({ onLogout }) {
 
       <aside className={"sidebar" + (open ? " open" : "")} aria-label="Ana menü">
         <div className="sidebar-brand">
-          <img className="sidebar-logo" src={`${import.meta.env.BASE_URL}logo-sm.png`} alt="" />
-          <div className="sidebar-brand-txt">
-            <Wordmark />
-            <span>Yönetim Paneli</span>
-          </div>
+          <img className="sidebar-logo" src={`${import.meta.env.BASE_URL}logo.png`} alt="Serenity Cafe" />
         </div>
         <button
           type="button"
@@ -201,6 +152,7 @@ export default function Sidebar({ onLogout }) {
         >
           <ChevronLeft size={16} strokeWidth={2.5} />
         </button>
+        <div className="sidebar-caption">Kasa · Yönetim Paneli</div>
 
         <nav className="sidebar-nav">
           {groups.map((g) => (
@@ -231,7 +183,7 @@ export default function Sidebar({ onLogout }) {
           <div className="sidebar-user" title={access?.email || ""}>
             <span className="sidebar-user-name">{access?.name || access?.email || "Panel kullanıcısı"}</span>
             <small>
-              <BookOpenCheck size={11} aria-hidden="true" /> {isAdmin(access) ? "Yönetici" : "Personel"}
+              {isAdmin(access) ? "Yönetici" : "Personel"}
             </small>
           </div>
           <div className="sidebar-foot-row">

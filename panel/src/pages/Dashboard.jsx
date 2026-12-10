@@ -59,7 +59,7 @@ export default function Dashboard() {
 
           <h2 className="block-title">Genel</h2>
           <div className="stat-cards">
-            <StatCard icon="👥" label="Aktif üye" value={fmt(d.totals?.customers)} onClick={go("/musteriler", "customers")} />
+            <StatCard icon="👥" label="Aktif üye" value={fmt(d.totals?.customers)} onClick={go("/kahve-dostlari", "customers")} />
             <StatCard icon="📣" label="Pazarlama izni veren" value={fmt(d.totals?.marketing_consents)} />
             <StatCard icon="📱" label="Push alabilen cihaz" value={fmt(d.totals?.push_devices)} onClick={go("/bildirimler", "notifications")} />
           </div>
@@ -69,7 +69,7 @@ export default function Dashboard() {
             sub="Müşteri hesaplarındaki son 25 hareket."
             actions={
               can(access, "activity") && (
-                <button type="button" className="btn-secondary btn-sm" onClick={() => navigate("/hareketler")}>
+                <button type="button" className="btn-secondary btn-sm" onClick={() => navigate("/kasa/hareketler")}>
                   Tümünü gör
                 </button>
               )

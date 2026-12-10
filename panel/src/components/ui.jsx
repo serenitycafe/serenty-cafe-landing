@@ -4,19 +4,30 @@ import { APP_IMAGES, IMAGE_GROUPS } from "../lib/images";
 import { uploadImage } from "../lib/upload";
 import { errText } from "../lib/api";
 import { useToast } from "./Toast.jsx";
+import { useEmbedded } from "./Hub.jsx";
 
 // =============================================================================
 // Ortak arayüz parçaları
 // =============================================================================
 
-export function PageHead({ title, sub, actions, icon: Icon }) {
+// Koordinat düzeni: başlıkta ikon yok, kalın sans-serif başlık + soluk alt satır.
+// Sekmeli bir sayfanın (Hub) içinde başlık zaten üstte olduğundan yalnız açıklama
+// ve eylemler gösterilir.
+export function PageHead({ title, sub, actions }) {
+  const embedded = useEmbedded();
+  if (embedded) {
+    if (!sub && !actions) return null;
+    return (
+      <div className="sec-head">
+        {sub ? <p className="page-sub">{sub}</p> : <span />}
+        {actions && <div className="page-actions">{actions}</div>}
+      </div>
+    );
+  }
   return (
     <div className="page-head">
       <div>
-        <h1>
-          {Icon && <Icon size={24} className="page-head-ic" aria-hidden="true" />}
-          {title}
-        </h1>
+        <h1>{title}</h1>
         {sub && <p className="page-sub">{sub}</p>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}
@@ -368,7 +379,7 @@ export function useConfirm() {
 }
 
 // ---------------------------------------------------------------------------
-// Görsel alanı: yükleme (public-media) + uygulama içi görsel anahtarı (image_key)
+// Görsel alanı: yükleme (Cloudflare R2) + uygulama içi görsel anahtarı (image_key)
 // ---------------------------------------------------------------------------
 export function ImageField({ url, imageKey, onUrl, onKey, module, recordId, disabled, label = "Görsel", allowKey = true }) {
   const toast = useToast();
@@ -421,7 +432,7 @@ export function ImageField({ url, imageKey, onUrl, onKey, module, recordId, disa
             </button>
           )}
           <span className="field-hint">
-            {url ? "Yüklenen görsel kullanılıyor." : imageKey ? "Uygulamaya gömülü görsel kullanılıyor." : "≤1600px’e küçültülür, WebP olarak saklanır."}
+            {url ? "Yüklenen görsel kullanılıyor." : imageKey ? "Uygulamaya gömülü görsel kullanılıyor." : "≤1280px’e küçültülür, sıkıştırılıp WebP olarak saklanır."}
           </span>
         </div>
       </div>
@@ -459,17 +470,17 @@ export function ImageField({ url, imageKey, onUrl, onKey, module, recordId, disa
   );
 }
 
-/** Basit sekmeler. tabs: [{ key, label, badge? }] */
+/** Alt sekmeler (Koordinat'taki bölmeli seçici). tabs: [{ key, label, badge? }] */
 export function Tabs({ tabs, value, onChange }) {
   return (
-    <div className="tabs" role="tablist">
+    <div className="st-subtabs" role="tablist">
       {tabs.map((t) => (
         <button
           key={t.key}
           type="button"
           role="tab"
           aria-selected={value === t.key}
-          className={"tab" + (value === t.key ? " active" : "")}
+          className={"st-subtab" + (value === t.key ? " active" : "")}
           onClick={() => onChange(t.key)}
         >
           {t.label}

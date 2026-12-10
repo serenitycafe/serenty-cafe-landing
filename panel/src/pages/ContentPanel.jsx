@@ -1,12 +1,10 @@
-import { useState } from "react";
-import { ArrowDown, ArrowUp, Heading2, Newspaper, Pilcrow, Plus, Quote, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Heading2, Pilcrow, Plus, Quote, Trash2 } from "lucide-react";
 import { useCrud } from "../lib/hooks";
 import { useCan } from "../lib/panelAccess";
 import { fmtDate, fromLocalInput, ID_RE, resolveId, toLocalInput } from "../lib/format";
 import { imageSrc } from "../lib/images";
 import CrudSection, { ActivePill, IdField } from "../components/CrudSection.jsx";
-import SettingsForm from "../components/SettingsForm.jsx";
-import { Field, ImageField, PageHead, Pill, Switch, Tabs } from "../components/ui.jsx";
+import { Field, ImageField, PageHead, Pill, Switch } from "../components/ui.jsx";
 
 /* ---------- Yazı gövdesi: ["paragraf", {h:"ara başlık"}, {quote:"alıntı"}] ---------- */
 
@@ -88,132 +86,21 @@ const estimateMinutes = (blocks) => {
   return Math.min(60, Math.max(1, Math.round(words / 200)));
 };
 
-/* ---------- İşletme bilgileri (business.info) ---------- */
-
-const INFO_FIELDS = [
-  ["name", "İşletme adı", 60],
-  ["slogan", "Slogan", 120],
-  ["phone", "Telefon (görünen)", 30, "0551 706 31 31"],
-  ["phoneTel", "Telefon bağlantısı", 40, "tel:+905517063131"],
-  ["region", "Bölge", 80, "Harbiye, Defne / Hatay"],
-  ["address", "Adres", 200],
-  ["mapsUrl", "Harita bağlantısı", 300, "https://maps.app.goo.gl/…"],
-  ["instagram", "Instagram kullanıcı adı", 60],
-  ["instagramUrl", "Instagram bağlantısı", 300, "https://www.instagram.com/…"],
-];
-
-export function validateBusinessInfo(v) {
-  if (!v || typeof v !== "object") return "İşletme bilgileri boş olamaz.";
-  if (!String(v.name || "").trim()) return "İşletme adı zorunlu.";
-  if (v.phoneTel && !/^tel:\+?[0-9]{6,15}$/.test(v.phoneTel)) return "Telefon bağlantısı tel:+90… biçiminde olmalı.";
-  for (const k of ["mapsUrl", "instagramUrl"]) if (v[k] && !/^https:\/\//.test(v[k])) return "Bağlantılar https:// ile başlamalı.";
-  if ((v.hours || []).some((h) => !String(h.day || "").trim() || !String(h.time || "").trim())) return "Çalışma saatlerinde boş satır bırakma.";
-  return null;
-}
-
-function BusinessInfoEditor({ value, onChange, disabled }) {
-  const v = value && typeof value === "object" ? value : {};
-  const hours = Array.isArray(v.hours) ? v.hours : [];
-  const set = (patch) => onChange({ ...v, ...patch });
-  const setHour = (i, patch) => set({ hours: hours.map((h, j) => (j === i ? { ...h, ...patch } : h)) });
-  return (
-    <div className="sub-fieldset">
-      <div className="form-grid">
-        {INFO_FIELDS.map(([k, label, max, ph]) => (
-          <Field key={k} label={label} id={`bi-${k}`} className={k === "address" || k === "slogan" ? "span-2" : ""}>
-            <input id={`bi-${k}`} value={v[k] || ""} maxLength={max} placeholder={ph} disabled={disabled} onChange={(e) => set({ [k]: e.target.value })} />
-          </Field>
-        ))}
-      </div>
-      <div className="field">
-        <span className="field-label">Çalışma saatleri</span>
-        <div className="hours-list">
-          {hours.map((h, i) => (
-            <div key={i} className="hours-row">
-              <input aria-label="Gün" value={h.day || ""} maxLength={40} placeholder="Hafta içi" disabled={disabled} onChange={(e) => setHour(i, { day: e.target.value })} />
-              <input aria-label="Saat" value={h.time || ""} maxLength={40} placeholder="08:00 – 00:00" disabled={disabled} onChange={(e) => setHour(i, { time: e.target.value })} />
-              <button type="button" className="icon-btn danger" aria-label="Satırı sil" disabled={disabled} onClick={() => set({ hours: hours.filter((_, j) => j !== i) })}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-          {!disabled && (
-            <button type="button" className="mini-btn" onClick={() => set({ hours: [...hours, { day: "", time: "" }] })}>
-              <Plus size={13} aria-hidden="true" /> Satır ekle
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------- Şirket bilgileri (company.info) ---------- */
-
-const COMPANY_FIELDS = [
-  ["legalName", "Ticari unvan / ad soyad", 160, "Vergi levhasındaki tam ad (şahıs işletmesi: Ad Soyad)"],
-  ["tradeName", "İşletme adı", 80, "Serenity Cafe"],
-  ["address", "Açık adres", 240, "Tebligata elverişli adres"],
-  ["taxOffice", "Vergi dairesi", 80, "Antakya"],
-  ["taxNumber", "Vergi / T.C. kimlik numarası", 11, "10 veya 11 hane"],
-  ["email", "E-posta", 120, "KVKK ve hesap silme talepleri bu adrese gelir"],
-  ["phone", "Telefon", 30, "0551 706 31 31"],
-];
-
-export function validateCompanyInfo(v) {
-  if (!v || typeof v !== "object") return "Şirket bilgileri boş olamaz.";
-  if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) return "E-posta adresi geçerli değil.";
-  if (v.taxNumber && !/^[0-9]{10,11}$/.test(v.taxNumber)) return "Vergi numarası 10, T.C. kimlik numarası 11 haneli olmalı.";
-  return null;
-}
-
-function CompanyInfoEditor({ value, onChange, disabled }) {
-  const v = value && typeof value === "object" ? value : {};
-  const set = (patch) => onChange({ ...v, ...patch });
-  return (
-    <div className="sub-fieldset">
-      <div className="form-grid">
-        {COMPANY_FIELDS.map(([k, label, max, ph]) => (
-          <Field key={k} label={label} id={`co-${k}`} className={k === "address" || k === "legalName" ? "span-2" : ""}>
-            <input
-              id={`co-${k}`}
-              value={v[k] || ""}
-              maxLength={max}
-              placeholder={ph}
-              disabled={disabled}
-              inputMode={k === "taxNumber" ? "numeric" : k === "email" ? "email" : undefined}
-              onChange={(e) => set({ [k]: k === "taxNumber" ? e.target.value.replace(/\D/g, "") : e.target.value })}
-            />
-          </Field>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /* ---------- Sayfa ---------- */
 
-export default function ContentPanel() {
+export default function ContentPanel({ section = "posts" }) {
   const canEdit = useCan("content", true);
   const posts = useCrud("posts", { order: [["sort", true], ["published_at", false]] });
   const stories = useCrud("stories", { order: [["sort", true]] });
-  const [tab, setTab] = useState("posts");
+  const tab = section;
   const postTitle = (id) => posts.rows.find((p) => p.id === id)?.title || id;
 
   return (
     <div className="wrap wide">
-      <PageHead icon={Newspaper} title="İçerik" sub="Journal yazıları, ana sayfadaki hikâyeler, işletme ve şirket bilgileri." />
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { key: "posts", label: `Journal (${posts.rows.length})` },
-          { key: "stories", label: `Hikâyeler (${stories.rows.length})` },
-          { key: "business", label: "İşletme bilgileri" },
-          { key: "company", label: "Şirket bilgileri" },
-        ]}
+      <PageHead
+        title={tab === "posts" ? "Serenity Journal" : "Hikâyeler"}
+        sub={tab === "posts" ? "Uygulamadaki Journal yazıları." : "Ana sayfanın üstündeki hikâye halkaları; bir yazıya bağlanabilir."}
       />
-
       {tab === "posts" && (
         <CrudSection
           title="Journal yazıları"
@@ -416,37 +303,6 @@ export default function ContentPanel() {
         />
       )}
 
-      {tab === "business" && (
-        <SettingsForm
-          title="İşletme bilgileri"
-          sub="Uygulamanın ana sayfası, profil ve iletişim ekranlarında ve web sitesinde (adres, telefon, saatler, harita) görünür. Siteye ~1 dakikada yansır."
-          fields={[
-            {
-              key: "business.info",
-              label: "İşletme bilgileri",
-              wide: true,
-              validate: validateBusinessInfo,
-              render: (v, set, { disabled }) => <BusinessInfoEditor value={v} onChange={set} disabled={disabled} />,
-            },
-          ]}
-        />
-      )}
-
-      {tab === "company" && (
-        <SettingsForm
-          title="Şirket bilgileri"
-          sub="Veri sorumlusu kimliği: web sitesinin alt bilgisi, İletişim sayfası ve tüm yasal metinler (uygulamadakiler dahil) bu bilgilerle doldurulur. Boş alanlar sitede “[… girilecek]” olarak görünür. Değişiklik ~1 dakikada yansır."
-          fields={[
-            {
-              key: "company.info",
-              label: "Şirket bilgileri",
-              wide: true,
-              validate: validateCompanyInfo,
-              render: (v, set, { disabled }) => <CompanyInfoEditor value={v} onChange={set} disabled={disabled} />,
-            },
-          ]}
-        />
-      )}
     </div>
   );
 }

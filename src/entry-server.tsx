@@ -10,7 +10,7 @@ export { routes, NOT_FOUND };
 export { headTags, sitemapXml, robotsTxt } from "./seo";
 export { appDownloadHtml } from "./app-download";
 export { applySiteData, defaultSiteData, missingCompanyFields } from "./site";
-export { fetchRemote, liveConfigured, siteDataFrom } from "./live";
+export { fetchRemote, liveConfigured, siteDataFrom, supabaseConfig } from "./live";
 
 export const render = (pathname: string) => renderToStaticMarkup(<App pathname={pathname} />);
 

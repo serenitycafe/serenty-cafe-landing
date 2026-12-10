@@ -136,9 +136,10 @@ export function mdToHtml(src) {
  * (.md-split → grid-template-columns: 1fr). Sekme durumu tutmaya gerek yok:
  * iki panel de her zaman DOM'da.
  */
-export default function MarkdownEditor({ value, onChange, placeholder, header, readOnly }) {
+export default function MarkdownEditor({ value, onChange, placeholder, header, readOnly, textareaRef, toolbar }) {
   return (
     <div className="md-editor">
+      {toolbar}
       <div className="md-editor-bar">
         <span className="md-pane-label">{"</>"} Kaynak</span>
         <span className="md-pane-label">👁 Önizleme</span>
@@ -149,6 +150,7 @@ export default function MarkdownEditor({ value, onChange, placeholder, header, r
 
       <div className="md-split">
         <textarea
+          ref={textareaRef}
           className="md-code"
           value={value || ""}
           placeholder={placeholder || "Doküman metnini buraya yazın…"}
