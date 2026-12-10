@@ -30,7 +30,6 @@ function legal(): Plugin {
     buildStart() {
       for (const f of loadLegalDocs().map((d) => `${LEGAL_DIR}/${d.slug}.md`)) this.addWatchFile(f);
       if (ssr) return;
-      // Eksik şirket bilgileri (panel verisiyle birlikte) scripts/prerender.mjs sonunda raporlanır.
       if (!config.app.appStoreUrl || !config.app.googlePlayUrl) {
         loudWarning([
           "BİLGİ: Mağaza bağlantıları eksik (app.appStoreUrl / app.googlePlayUrl).",
