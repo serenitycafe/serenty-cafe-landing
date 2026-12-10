@@ -27,8 +27,12 @@ export const PANEL_MODULES = [
     does: "Bildirim gönderme ve zamanlama" },
   { key: "customers", label: "Kahve Dostları & Kullanıcılar", path: "/mudavim", group: "Müşteriler", editable: true,
     does: "Yaprak / ücretsiz kahve düzeltme, kupon tanımlama, pasifleştirme" },
+  { key: "students", label: "Öğrenci Doğrulama", path: "/ogrenci-dogrulama", group: "Müşteriler", editable: true,
+    does: "Başvuruları onaylama / reddetme" },
   { key: "loyalty", label: "Seviyeler & Rozetler", path: "/seviyeler", group: "Müşteriler", editable: true,
     does: "Seviye ve rozetler; Ayarlar → Sadakat & Kampanya" },
+  { key: "discounts", label: "Seviye İndirimleri & Roller", path: "/seviye-indirimleri", group: "Müşteriler", editable: true,
+    does: "Seviye indirim oranları, müşteri rolleri ve rol atama" },
   { key: "dashboard", label: "Analiz · Günün özeti", path: "/analiz", group: "Müşteriler", editable: false,
     does: "Günün özeti ve bekleyen işler — yalnız görüntülenir" },
   { key: "analytics", label: "Analiz · Raporlar", path: "/analiz", group: "Müşteriler", editable: false,
@@ -41,6 +45,8 @@ export const PANEL_MODULES = [
     does: "Çark dilimleri, olasılıklar ve çark ayarları" },
   { key: "audit", label: "Ayarlar · Denetim Kaydı", path: "/ayarlar?sekme=audit", group: "Sistem", editable: false,
     does: "Paneldeki işlemlerin kaydı — yalnız görüntülenir" },
+  { key: "app_health", label: "Uygulama Sağlığı", path: "/uygulama-sagligi", group: "Sistem", editable: true,
+    does: "Mobil uygulama hata, çökme ve performans izleme; sorun durumu, uyarı kuralları" },
   { key: "legal", label: "Yasal", path: "/yasal", group: "Sistem", editable: true,
     does: "Yasal metinleri, değişkenlerini ve sözleşme sürümünü düzenleme" },
 ];
@@ -96,9 +102,12 @@ export function useCan(module, edit = false) {
  * ve eşleşmeyen anahtarlar "settings" yetkisi ister.
  */
 export function settingModule(key) {
-  if (/^(loyalty|referral|gift)\./.test(key)) return "loyalty";
+  if (/^(loyalty|referral|gift|birthday|campaign)\./.test(key)) return "loyalty";
   if (key.startsWith("wheel.")) return "wheel";
-  if (key.startsWith("games.")) return "games";
+  if (/^(games|fal|quests)\./.test(key)) return "games";
+  if (key.startsWith("students.")) return "students";
+  if (/^(discounts|roles)\./.test(key)) return "discounts";
+  if (key.startsWith("app_health.")) return "app_health";
   if (/^(home|business|company)\./.test(key)) return "content";
   if (key.startsWith("legal.")) return "legal";
   return "settings";

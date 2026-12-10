@@ -4,8 +4,8 @@ import { supabase } from "../lib/supabase";
 import { NAV_BADGES_REFRESH } from "../lib/navBadges";
 import { can, usePanelAccess } from "../lib/panelAccess";
 import {
-  BellRing, ChartColumn, Coffee, History, LayoutDashboard, LogOut,
-  ChevronLeft, Menu, MessageSquare, QrCode, Scale, Settings, Trophy, Users, X,
+  BellRing, ChartColumn, Coffee, GraduationCap, HeartPulse, History, LayoutDashboard, LogOut,
+  ChevronLeft, Menu, MessageSquare, Percent, QrCode, Scale, Settings, Sparkles, Trophy, Users, X,
 } from "lucide-react";
 
 // Masaüstünde sidebar daraltılabilir (yalnız ikonlar) → içerik genişler.
@@ -51,6 +51,8 @@ const NAV_GROUPS = [
     items: [
       { to: "/mudavim", module: "customers", label: "Kahve Dostları", icon: Coffee },
       { to: "/kullanicilar", module: "customers", label: "Kullanıcılar", icon: Users },
+      { to: "/ogrenci-dogrulama", module: "students", label: "Öğrenci Doğrulama", icon: GraduationCap, badge: "students" },
+      { to: "/seviye-indirimleri", module: "discounts", label: "Seviye İndirimleri", icon: Percent },
       { to: "/seviyeler", module: "loyalty", label: "Seviyeler & Rozetler", icon: Trophy },
       { to: "/analiz", module: ["analytics", "dashboard"], label: "Analiz", icon: ChartColumn },
     ],
@@ -58,40 +60,53 @@ const NAV_GROUPS = [
   {
     title: "Sistem",
     items: [
-      { to: "/ayarlar", module: ["settings", "loyalty", "games", "wheel", "audit", "content"], label: "Ayarlar", icon: Settings },
+      { to: "/ayarlar", module: ["settings", "loyalty", "games", "wheel", "audit", "content", "qr"], label: "Ayarlar", icon: Settings },
+      { to: "/akilli-moduller", module: "settings", label: "Akıllı Modüller", icon: Sparkles },
       { to: "/yasal", module: "legal", label: "Yasal", icon: Scale },
+      { to: "/uygulama-sagligi", module: "app_health", label: "Uygulama Sağlığı", icon: HeartPulse, badge: "health" },
     ],
   },
 ];
 
-// Sayaç — admin RLS'i okuyabiliyor; head:true yalnız sayıyı getirir.
+// Sayaçlar — head:true yalnız sayıyı getirir, satır taşımaz.
 //   feedback: personelin henüz açmadığı görüş konuşmaları (unread_staff)
-async function fetchBadgeCounts() {
-  const fb = await supabase
-    .from("feedback_threads")
-    .select("id", { count: "exact", head: true })
-    .eq("unread_staff", true)
-    .neq("status", "closed");
-  return { feedback: fb.error ? 0 : fb.count || 0 };
+//   students: incelenmeyi bekleyen öğrenci başvuruları
+//   health:   açık (onaylanmamış) uygulama sağlığı uyarıları
+async function fetchBadgeCounts({ feedback, students, health }) {
+  const [fb, sv, ah] = await Promise.all([
+    feedback
+      ? supabase.from("feedback_threads").select("id", { count: "exact", head: true }).eq("unread_staff", true).neq("status", "closed")
+      : Promise.resolve({ count: 0 }),
+    students
+      ? supabase.from("student_verifications").select("id", { count: "exact", head: true }).eq("status", "pending")
+      : Promise.resolve({ count: 0 }),
+    health
+      ? supabase.rpc("app_health_alerts_list", { p_status: "open", p_limit: 1, p_offset: 0 })
+      : Promise.resolve({ data: null }),
+  ]);
+  return {
+    feedback: fb.error ? 0 : fb.count || 0,
+    students: sv.error ? 0 : sv.count || 0,
+    health: ah.error ? 0 : Number(ah.data?.total) || 0,
+  };
 }
 
 // Sayaçlar rota değişiminde, sekmeye dönünce, panellerin NAV_BADGES_REFRESH
 // olayında ve dakikada bir tazelenir; görüş tabloları realtime'da → anında.
 function useNavBadges(enabled) {
-  const [counts, setCounts] = useState({ feedback: 0 });
+  const [counts, setCounts] = useState({ feedback: 0, students: 0, health: 0 });
   const location = useLocation();
+  const key = JSON.stringify(enabled);
 
   const refresh = useCallback(async () => {
-    if (!enabled) return;
-    setCounts(await fetchBadgeCounts());
-  }, [enabled]);
+    setCounts(await fetchBadgeCounts(JSON.parse(key)));
+  }, [key]);
 
   useEffect(() => {
     refresh();
   }, [refresh, location.pathname]);
 
   useEffect(() => {
-    if (!enabled) return undefined;
     const onVisible = () => document.visibilityState === "visible" && refresh();
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener(NAV_BADGES_REFRESH, refresh);
@@ -106,7 +121,7 @@ function useNavBadges(enabled) {
       clearInterval(timer);
       supabase.removeChannel(ch);
     };
-  }, [refresh, enabled]);
+  }, [refresh]);
 
   return counts;
 }
@@ -116,12 +131,19 @@ export default function Sidebar({ onLogout }) {
   const [collapsed, setCollapsed] = useState(readCollapsed); // masaüstü daraltma
   const location = useLocation();
   const access = usePanelAccess();
-  const rawBadges = useNavBadges(can(access, "feedback"));
+  const allowed = {
+    feedback: can(access, "feedback"),
+    students: can(access, "students"),
+    health: can(access, "app_health"),
+  };
+  const rawBadges = useNavBadges(allowed);
   // Yetkisi olmayan modülün sayacı (menüde görünmüyorsa) hamburger noktasını da yakmasın.
   const badges = {
-    feedback: can(access, "feedback") ? rawBadges.feedback : 0,
+    feedback: allowed.feedback ? rawBadges.feedback : 0,
+    students: allowed.students ? rawBadges.students : 0,
+    health: allowed.health ? rawBadges.health : 0,
   };
-  const badgeTotal = badges.feedback;
+  const badgeTotal = badges.feedback + badges.students + badges.health;
   const groups = NAV_GROUPS.map((g) => ({
     ...g,
     items: g.items.filter((n) => can(access, n.module)),
