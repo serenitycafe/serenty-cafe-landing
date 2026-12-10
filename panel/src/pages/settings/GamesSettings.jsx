@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errText } from "../../lib/api";
-import { useCrud } from "../../lib/hooks";
-import { can, usePanelAccess } from "../../lib/panelAccess";
+import { useCrud, useSettings } from "../../lib/hooks";
+import { releaseReplaced, uploadImage } from "../../lib/media";
+import { can, canEditSetting, usePanelAccess } from "../../lib/panelAccess";
 import { useToast } from "../../components/Toast.jsx";
 import GameAwardsSerenity from "../../components/GameAwardsSerenity.jsx";
-import { clampInt, LoadState, ReadOnlyNote, SaveButton, ToggleRow, useSettingsForm } from "./shared.jsx";
+import { LoadState, ReadOnlyNote, SaveButton, ToggleRow, useSettingsForm } from "./shared.jsx";
 
-// Ayarlar → Oyun & Çark → Oyunlar (Serenity: games tablosu, games.prize,
-// games.prize_rewards, admin_game_overview, award_game_winners).
-// Koordinat düzeni: "Oyunlar (Aç/Kapa)" listesi + tek Kaydet, ardından ödül
-// kartları. Oyunlar uygulamaya gömülü; yeni oyun eklenmez/silinmez. Koordinat'taki
-// lobi görselleri, Çekirdek Patlaması ve Kahve Savaşları kartları Serenity'de
-// karşılığı olmadığı için yok; yerine oyun kartı metin/renk düzenleme modalı var.
+// Ayarlar → Oyun & Fal → Oyunlar (Serenity: games tablosu, app_settings games.prize / games.art,
+// game_award_* RPC'leri — migrations/20261212100100_fal_quests.sql).
+// Koordinat düzeni: "Oyunlar (Aç/Kapa)" listesi + tek Kaydet → Lobi Görselleri (yükleyince anında
+// kaydedilir) → ödül kartları (şu anki kazananlar + şimdi dağıt + skor silme, otomatik dağıtım planı,
+// son ödüller). Oyunlar uygulamaya gömülü; yeni oyun eklenmez/silinmez. Koordinat'taki Çekirdek
+// Patlaması ve Kahve Savaşları kartları o oyunlara özgü olduğu için yok; Serenity'ye özgü oyun kartı
+// metin/renk düzenleme modalı ve ödül kartı metni var.
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -109,9 +111,11 @@ export default function GamesSettings() {
         ))
       )}
 
+      <GameArt games={games.rows} />
+
       <PrizeCard />
 
-      {(can(access, "games") || can(access, "analytics")) && <AwardsBlock canAward={canEdit} />}
+      {(can(access, "games") || can(access, "analytics")) && <GameAwardsSerenity canAward={canEdit} />}
 
       {editing && (
         <GameModal
@@ -128,12 +132,169 @@ export default function GamesSettings() {
   );
 }
 
-// Ödül kartının metni + kazanana verilen kahve (Koordinat GameAwards'taki
-// "Kahve / kazanan" alanının karşılığı).
-const PRIZE_FIELDS = [
-  { key: "games.prize", def: { title: "", sub: "" }, description: "Oyunlar ekranındaki ödül metni" },
-  { key: "games.prize_rewards", def: 1, int: { min: 1, max: 10 }, description: "Ay birincisine verilen ücretsiz kahve" },
-];
+// Lobi görselleri — app_settings games.art ({ reward, <oyun id> } → R2 adresi). Mobil: src/app/(tabs)/games.js
+// (useGameArt). Görseller uygulama paketinde DEĞİL: buradan yüklenip değiştirilir, sürüm gerekmez.
+// Yüklenir yüklenmez kaydedilir; değiştirilen/kaldırılan eski görsel R2'den silinir (releaseReplaced).
+const ART_KEY = "games.art";
+
+function GameArt({ games }) {
+  const toast = useToast();
+  const access = usePanelAccess();
+  const s = useSettings([ART_KEY]);
+  const [uploading, setUploading] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const art = s.values[ART_KEY] && typeof s.values[ART_KEY] === "object" ? s.values[ART_KEY] : {};
+  const artRef = useRef(art);
+  artRef.current = art;
+  const editable = canEditSetting(access, ART_KEY, !!s.rows[ART_KEY]);
+
+  const items = [
+    {
+      key: "reward",
+      label: "Ödül kartı",
+      desc: "“Her oyunda 1. olan kahve kazanır” kartının zemini",
+      ratio: 3.2,
+      hint: "Geniş yatay (ör. 1500×470). Görsel koyu perdenin altında kalır; sade/koyu tonlar okunurluğu korur.",
+    },
+    ...games.map((g) => ({
+      key: g.id,
+      label: g.name,
+      desc: "Oyun afişi (gömülü afişin yerine geçer)",
+      ratio: 3 / 4,
+      hint: "Dikey 3:4 (ör. 900×1200). Öne çıkan kartta 16:9 ortadan kırpılır — ana nesneyi ortaya, yazısız koyun.",
+    })),
+  ];
+
+  async function persist(next) {
+    const old = artRef.current;
+    setSaving(true);
+    try {
+      await s.save(ART_KEY, next, { is_public: true, description: "Oyun lobisi görselleri: { reward, <oyun id> } → görsel adresi" });
+      releaseReplaced(old, next);
+      toast.success("Lobi görseli kaydedildi");
+    } catch (e) {
+      console.error(e);
+      toast.error("Kaydedilemedi: " + errText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function upload(key, file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return toast.error("Lütfen bir resim dosyası seç.");
+    if (file.size > 10 * 1024 * 1024) return toast.error("Görsel 10 MB'den küçük olmalı.");
+    setUploading(key);
+    try {
+      const url = await uploadImage(file, "games", { id: `art-${key}` });
+      await persist({ ...artRef.current, [key]: url });
+    } catch (e) {
+      console.error(e);
+      toast.error("Görsel yüklenemedi: " + errText(e));
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  return (
+    <>
+      <div className="content-head" style={{ marginTop: 28 }}>
+        <h2>Lobi Görselleri</h2>
+        {/* Ayrı "Kaydet" YOK: yükleme/kaldırma anında kaydedilir. */}
+        <div className="content-actions">
+          {(saving || !!uploading) && (
+            <span className="hint" style={{ margin: 0 }}>
+              {uploading ? "Yükleniyor…" : "Kaydediliyor…"}
+            </span>
+          )}
+        </div>
+      </div>
+      <p className="hint">
+        Oyun lobisindeki kartların arka planları. Yüklenen görsel otomatik küçültülüp <b>WebP</b>&apos;ye çevrilir ve{" "}
+        <b>anında kaydedilir</b>; değiştirilen ya da kaldırılan eski görsel sunucudan silinir. Görsel yoksa uygulama
+        kendi afişini gösterir.
+      </p>
+      {s.loading || s.error ? (
+        <LoadState form={s} height={200} />
+      ) : (
+        <>
+          {!editable && <ReadOnlyNote keys={[ART_KEY]} />}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 16, marginTop: 12 }}>
+            {items.map((it) => {
+              const url = art[it.key] || "";
+              const busy = uploading === it.key;
+              return (
+                <div key={it.key} className="splash-field">
+                  <span className="lnum-label">{it.label}</span>
+                  <span className="lnum-hint">{it.desc}</span>
+                  {/* Önizleme — uygulamadaki gibi aynı oranda, ortadan kırpılmış. */}
+                  <div
+                    style={{
+                      aspectRatio: String(it.ratio),
+                      maxHeight: 260,
+                      borderRadius: 18,
+                      overflow: "hidden",
+                      background: url
+                        ? `url("${url}") center / cover no-repeat`
+                        : "linear-gradient(135deg, var(--green-50, #E6EEE3), var(--green-200, #B7C4B0))",
+                      border: "1px solid var(--border, #DDE5D8)",
+                      margin: "8px 0",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "var(--text-2, #566557)",
+                      fontSize: 13,
+                    }}
+                  >
+                    {!url && "Görsel yok"}
+                  </div>
+                  {editable && (
+                    <div className="splash-upload-row" style={{ gap: 8, display: "flex" }}>
+                      <label className="btn-secondary upload-btn">
+                        {busy ? "Yükleniyor…" : url ? "📤 Değiştir" : "📤 Görsel Yükle"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          hidden
+                          disabled={!!uploading || saving}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            upload(it.key, f);
+                          }}
+                        />
+                      </label>
+                      {!!url && (
+                        <button
+                          className="btn-secondary"
+                          disabled={!!uploading || saving}
+                          onClick={() => {
+                            if (window.confirm(`${it.label} görseli kaldırılsın mı?`)) {
+                              const next = { ...artRef.current };
+                              delete next[it.key];
+                              persist(next);
+                            }
+                          }}
+                        >
+                          Kaldır
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <span className="lnum-hint">{it.hint}</span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+// Oyun lobisindeki ödül kartının metni (Serenity'ye özgü). Kazanana verilen kahve adedi
+// Koordinat'taki gibi "Otomatik Dağıtım" kartında (games.prize_rewards).
+const PRIZE_FIELDS = [{ key: "games.prize", def: { title: "", sub: "" }, description: "Oyunlar ekranındaki ödül metni" }];
 
 function PrizeCard() {
   const f = useSettingsForm(PRIZE_FIELDS);
@@ -146,13 +307,13 @@ function PrizeCard() {
       <div className="settings-card-head">
         <div>
           <h3>Ödül Kartı</h3>
-          <p className="settings-card-sub">Oyun lobisindeki “her ayın birincisi kahve kazanır” kartı ve ödül adedi.</p>
+          <p className="settings-card-sub">Oyun lobisindeki “1. olan kahve kazanır” kartının metni.</p>
         </div>
         {f.canEdit && (
           <SaveButton
             saving={f.saving}
             onClick={() =>
-              f.save("Ödül ayarları", { validate: (d) => (!String(d["games.prize"]?.title || "").trim() ? "Ödül başlığı boş olamaz." : null) })
+              f.save("Ödül kartı", { validate: (d) => (!String(d["games.prize"]?.title || "").trim() ? "Ödül başlığı boş olamaz." : null) })
             }
           />
         )}
@@ -170,20 +331,6 @@ function PrizeCard() {
           />
         </div>
         <div className="field">
-          <label htmlFor="gp-coffees">Kahve / kazanan</label>
-          <input
-            id="gp-coffees"
-            type="number"
-            min={1}
-            max={10}
-            value={f.draft["games.prize_rewards"] ?? ""}
-            disabled={!f.editable("games.prize_rewards") || f.saving}
-            onChange={(e) => f.set("games.prize_rewards", e.target.value)}
-            onBlur={(e) => f.set("games.prize_rewards", clampInt(e.target.value, 1, 10, 1))}
-          />
-          <span className="field-hint">1–10 · elle dağıtımda da kullanılır</span>
-        </div>
-        <div className="field st-span-2">
           <label htmlFor="gp-sub">Alt metin</label>
           <input
             id="gp-sub"
@@ -196,12 +343,6 @@ function PrizeCard() {
       </div>
     </div>
   );
-}
-
-function AwardsBlock({ canAward }) {
-  // Onay metnindeki kahve adedi için güncel değer.
-  const f = useSettingsForm([{ key: "games.prize_rewards", def: 1 }]);
-  return <GameAwardsSerenity canAward={canAward} prizeRewards={Number(f.saved["games.prize_rewards"]) || 1} />;
 }
 
 function GameModal({ game, onClose, onSave }) {
@@ -317,7 +458,7 @@ function GameModal({ game, onClose, onSave }) {
               <input id="gm-sort" type="number" value={d.sort} onChange={(e) => set({ sort: e.target.value })} />
             </div>
           </div>
-          <ToggleRow label="Ödüllü" desc="Ayın birincisi ücretsiz kahve kazanır" checked={d.prize} onChange={(v) => set({ prize: v })} />
+          <ToggleRow label="Ödüllü" desc="Ödül döneminin birincisi ücretsiz kahve kazanır" checked={d.prize} onChange={(v) => set({ prize: v })} />
         </div>
 
         <div className="modal-actions">

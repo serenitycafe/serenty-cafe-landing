@@ -1,16 +1,16 @@
 // =============================================================================
 // Anlık durum: kullanıcı çevrimiçi mi + sohbette "yazıyor…" (Supabase Realtime)
 // =============================================================================
-// Uygulamadaki config/chatPresence.js ile AYNI kanal adları ve olay biçimi —
-// ikisini birlikte değiştirin. Veritabanına hiçbir şey yazmaz.
+// Serenity uygulamasındaki src/lib/chatPresence.js ile AYNI kanal adları ve olay
+// biçimi — ikisini birlikte değiştirin. Veritabanına hiçbir şey yazmaz.
 //
-//   online:<user_id>      uygulama açıkken kullanıcı orada görünür (biz yalnız
+//   online:<user_id>      uygulama açıkken müşteri orada görünür (biz yalnız
 //                         DİNLERİZ, track etmeyiz).
-//   fbchat:<feedback_id>  sohbet açıkken iki taraf: presence anahtarı
+//   fbchat:<thread_id>    sohbet açıkken iki taraf: presence anahtarı
 //                         "admin" / "user" + broadcast "typing" { role, typing }.
 //
-// Çevrimiçi değilse "Son görülme": app_events'teki son olay (panelde analiz
-// yetkisi yoksa RLS boş döner → yalnız "Çevrimdışı" yazar).
+// Çevrimiçi değilse "Son görülme": profiles.last_seen_at (feedback_peer_info RPC —
+// panelde Öneri & Şikayet yetkisi yeterli).
 // -----------------------------------------------------------------------------
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -69,15 +69,9 @@ export function useChatPresence(userId, feedbackId) {
 
     // Son görülme (bir kez; çevrimdışıyken gösterilir)
     let alive = true;
-    supabase
-      .from("app_events")
-      .select("created_at")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .then(({ data }) => {
-        if (alive && data?.[0]?.created_at) setLastSeen(data[0].created_at);
-      });
+    supabase.rpc("feedback_peer_info", { p_user: userId }).then(({ data }) => {
+      if (alive && data?.last_seen_at) setLastSeen(data.last_seen_at);
+    });
 
     return () => {
       alive = false;

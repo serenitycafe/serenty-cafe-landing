@@ -1,8 +1,12 @@
+import { useState } from "react";
+import { errText } from "../../lib/api";
+import { useSettings } from "../../lib/hooks";
+import { canEditSetting, usePanelAccess } from "../../lib/panelAccess";
+import { useToast } from "../../components/Toast.jsx";
 import { LoadState, ReadOnlyNote, SaveButton, useSettingsForm } from "./shared.jsx";
 
-// Ayarlar → Sürüm. Serenity: app.min_version { ios, android } ve
-// app.store_urls { ios, android }. Koordinat'taki "Kritik OTA Güncellemesi"
-// kartı Serenity'de karşılığı olmadığı için yok.
+// Ayarlar → Sürüm. Serenity: app.min_version { ios, android }, app.store_urls { ios, android }
+// ve app.ota { critical_after } (Kritik OTA — mobil src/lib/ota.js okur).
 
 export const SEMVER = /^\d+\.\d+\.\d+$/;
 
@@ -84,6 +88,8 @@ export default function VersionSettings() {
         </div>
       </div>
 
+      <OtaCard />
+
       <div className="settings-card">
         <div className="settings-card-head">
           <div>
@@ -120,5 +126,80 @@ export default function VersionSettings() {
         </div>
       </div>
     </section>
+  );
+}
+
+// Kritik OTA — app.ota.critical_after. Paketi bu andan eski cihazlar güncellemeyi
+// indirir indirmez yeniden başlar (mobil: src/lib/ota.js → useOtaUpdates).
+function OtaCard() {
+  const toast = useToast();
+  const access = usePanelAccess();
+  const s = useSettings(["app.ota"]);
+  const [saving, setSaving] = useState(false);
+  if (s.loading) return <div className="skeleton-block" style={{ height: 160 }} />;
+  const criticalAfter = s.values["app.ota"]?.critical_after || null;
+  const editable = canEditSetting(access, "app.ota", !!s.rows["app.ota"]);
+
+  async function save(next) {
+    setSaving(true);
+    try {
+      await s.save("app.ota", next, { is_public: true, description: "Kritik OTA güncellemesi" });
+      toast.success("Kritik güncelleme ayarı kaydedildi");
+    } catch (e) {
+      console.error(e);
+      toast.error("Kaydedilemedi: " + errText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="settings-card">
+      <div className="settings-card-head">
+        <div>
+          <h3>Kritik OTA Güncellemesi</h3>
+          <p className="settings-card-sub">
+            Mağazaya gitmeden yayınlanan (EAS Update) bir düzeltmeyi <b>hemen</b> dağıtır. Açıkken, bu andan önceki
+            pakette kalan uygulamalar yeni güncellemeyi indirir indirmez kendini yeniden başlatır (normalde 10 dk arka
+            planda kalmayı bekler). Önce düzeltmeyi <b>eas update</b> ile yayınla, sonra bu butona bas.
+          </p>
+        </div>
+      </div>
+      <div className="info-box" style={{ marginBottom: 12 }}>
+        <span className="info-box-ic">{criticalAfter ? "🔴" : "⚪"}</span>
+        <span>
+          {criticalAfter ? (
+            <>
+              Açık — <b>{new Date(criticalAfter).toLocaleString("tr-TR")}</b> öncesindeki paketler zorla güncelleniyor.
+              Düzeltme yayıldıktan sonra (genelde 1 gün) kapat.
+            </>
+          ) : (
+            "Kapalı — güncellemeler sessizce, kullanıcıyı bölmeden uygulanır."
+          )}
+        </span>
+      </div>
+      {editable ? (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            className="btn-primary"
+            disabled={saving}
+            onClick={() => {
+              if (!window.confirm("Eski paketteki tüm uygulamalar güncellemeyi alınca yeniden başlayacak. Devam edilsin mi?"))
+                return;
+              save({ critical_after: new Date().toISOString() });
+            }}
+          >
+            {criticalAfter ? "Şimdiye taşı" : "Kritik güncellemeyi zorla"}
+          </button>
+          {criticalAfter && (
+            <button className="btn-secondary" disabled={saving} onClick={() => save({ critical_after: null })}>
+              Kapat
+            </button>
+          )}
+        </div>
+      ) : (
+        <ReadOnlyNote keys={["app.ota"]} />
+      )}
+    </div>
   );
 }

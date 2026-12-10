@@ -7,6 +7,7 @@ import { eventKind, FEEDBACK_STATUS } from "../lib/constants";
 import { useStampGoal } from "../lib/useStampGoal";
 import { useToast } from "../components/Toast.jsx";
 import { fetchCustomers } from "./AdminPanel.jsx";
+import { RolesManager, RoleModal, assignCustomerRole, useCustomerRoles } from "../components/CustomerRoles.jsx";
 import "../styles/UsersPanel.css";
 
 const PAGE_SIZE = 12;
@@ -58,7 +59,8 @@ const SEGMENTS = [
 const COLUMNS = [
   { key: "member_code", label: "Üye No", sortable: false },
   { key: "name", label: "Müşteri", sortable: true, sort: "name", nativeDir: "asc" },
-  { key: "tier", label: "Seviye", sortable: true, sort: "coffee", nativeDir: "desc" },
+  // Koordinat "Rol" kolonu: rol rozeti + efektif seviye (kahve / rol / kişiye özel / öğrenci).
+  { key: "custom_role", label: "Rol", sortable: true, sort: "role", nativeDir: "asc" },
   { key: "total_coffee", label: "Toplam", sortable: true, sort: "coffee", nativeDir: "desc" },
   { key: "free", label: "Ücretsiz", sortable: false },
   { key: "status", label: "Durum", sortable: false },
@@ -108,7 +110,7 @@ export default function UsersPanel() {
     (async () => {
       const { data, error } = await supabase
         .from("tiers")
-        .select("id, name, min_coffee, icon, is_active")
+        .select("id, name, min_coffee, icon, is_active, discount, color, is_student")
         .order("min_coffee", { ascending: true });
       if (cancelled || error || !Array.isArray(data)) return;
       setTiers(data);
@@ -119,6 +121,13 @@ export default function UsersPanel() {
   }, []);
   const tierOf = (id) => tiers.find((t) => t.id === id) || null;
 
+  // MÜŞTERİ ROLLERİ (Koordinat "Roller") — components/CustomerRoles.jsx.
+  // Rol tanımı discounts, rol atama customers ya da discounts düzenleme yetkisi ister.
+  const { roles, loadRoles, tierOptions } = useCustomerRoles(tiers);
+  const [roleFilter, setRoleFilter] = useState(""); // "" = tümü, "__none" = rolsüz
+  const canRoles = can(access, "discounts", true);
+  const canAssignRole = can(access, ["customers", "discounts"], true);
+
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query.trim()), 300);
     return () => clearTimeout(t);
@@ -126,9 +135,9 @@ export default function UsersPanel() {
 
   useEffect(() => {
     setPage(0);
-  }, [debouncedQuery, sortCol, sortDir, segment, onlyFree, statusFilter]);
+  }, [debouncedQuery, sortCol, sortDir, segment, onlyFree, statusFilter, roleFilter]);
 
-  const filter = onlyFree ? "reward" : statusFilter === "passive" ? "disabled" : segment;
+  const filter = roleFilter ? `role:${roleFilter === "__none" ? "" : roleFilter}` : onlyFree ? "reward" : statusFilter === "passive" ? "disabled" : segment;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -192,7 +201,7 @@ export default function UsersPanel() {
   const rangeStart = total === 0 ? 0 : page * PAGE_SIZE + 1;
   const rangeEnd = Math.min(total, (page + 1) * PAGE_SIZE);
   const hasActiveFilters =
-    onlyFree || segment !== "all" || debouncedQuery || statusFilter !== "all";
+    onlyFree || segment !== "all" || debouncedQuery || statusFilter !== "all" || !!roleFilter;
 
   function toggleSort(col) {
     const c = COLUMNS.find((x) => x.key === col);
@@ -208,6 +217,7 @@ export default function UsersPanel() {
   function pickSegment(v) {
     setSegment(v);
     if (v !== "all") {
+      setRoleFilter("");
       setOnlyFree(false);
       setStatusFilter("all");
     }
@@ -215,6 +225,7 @@ export default function UsersPanel() {
   function pickStatus(v) {
     setStatusFilter(v);
     if (v !== "all") {
+      setRoleFilter("");
       setOnlyFree(false);
       setSegment("all");
     }
@@ -224,6 +235,7 @@ export default function UsersPanel() {
       if (!v) {
         setSegment("all");
         setStatusFilter("all");
+        setRoleFilter("");
       }
       return !v;
     });
@@ -236,6 +248,15 @@ export default function UsersPanel() {
     setSegment("all");
     setOnlyFree(false);
     setStatusFilter("all");
+    setRoleFilter("");
+  }
+  function pickRole(v) {
+    setRoleFilter(v);
+    if (v) {
+      setSegment("all");
+      setOnlyFree(false);
+      setStatusFilter("all");
+    }
   }
 
   function flash(userId) {
@@ -278,6 +299,19 @@ export default function UsersPanel() {
     }
     toast.success("Kupon tanımlandı; müşteriye bildirim gitti");
     flash(userId);
+    return true;
+  }
+
+  // Rol ata / kaldır (+ opsiyonel kişiye özel seviye). forcedTier: "" = otomatik.
+  async function setUserRole(userId, roleName, applyDefault, forcedTier) {
+    try {
+      toast.success(await assignCustomerRole(userId, roleName, applyDefault, forcedTier));
+    } catch (e) {
+      toast.error("Rol atanamadı: " + errText(e));
+      return false;
+    }
+    flash(userId);
+    load();
     return true;
   }
 
@@ -325,6 +359,7 @@ export default function UsersPanel() {
       { label: "Ad", value: (r) => displayName(r) },
       { label: "E-posta", key: "email" },
       { label: "Telefon", key: "phone" },
+      { label: "Rol", value: (r) => r.custom_role || "" },
       { label: "Seviye", value: (r) => tierOf(r.tier)?.name || r.tier || "" },
       { label: "Yaprak", key: "stamps" },
       { label: "Ücretsiz kahve", key: "rewards" },
@@ -352,6 +387,9 @@ export default function UsersPanel() {
         </button>
       </div>
 
+      {/* ============ ROLLER ============ */}
+      <RolesManager roles={roles} tierOptions={tierOptions} onChanged={loadRoles} toast={toast} canEdit={canRoles} />
+
       {/* Filtre çubuğu */}
       <div className="filter-bar">
         <input
@@ -370,6 +408,21 @@ export default function UsersPanel() {
           {SEGMENTS.map((s) => (
             <option key={s.key} value={s.key}>
               {s.label}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="filter-select"
+          value={roleFilter}
+          onChange={(e) => pickRole(e.target.value)}
+          title="Rol filtresi"
+        >
+          <option value="">Tüm roller</option>
+          <option value="__none">Rolsüz</option>
+          {roles.map((r) => (
+            <option key={r.name} value={r.name}>
+              {r.name}
             </option>
           ))}
         </select>
@@ -460,6 +513,8 @@ export default function UsersPanel() {
                   const tier = tierOf(u.tier);
                   const active = u.is_active !== false;
                   const staff = u.role && u.role !== "customer";
+                  const roleDef = roles.find((r) => r.name === u.custom_role);
+                  const forced = u.forced_tier ? tierOptions.find((t) => t.key === u.forced_tier) : null;
                   return (
                     <tr
                       key={u.id}
@@ -492,13 +547,34 @@ export default function UsersPanel() {
                             tamamı üzerine gelince (title) görünür. */}
                         <div className="dt-sub dt-ellipsis" title={meta}>{meta}</div>
                       </td>
-                      <td data-label="Seviye">
+                      <td data-label="Rol">
+                        {u.custom_role && (
+                          <span className="role-badge" style={{ background: roleDef?.color || "#B87333" }}>
+                            {u.custom_role}
+                          </span>
+                        )}
+                        {/* Efektif seviye; kişiye özel atanmışsa 📌 ile işaretli */}
                         {u.tier ? (
-                          <span className="tier-badge us-tier-badge" title={tier ? `${tier.min_coffee}+ kahve` : u.tier}>
+                          <span
+                            className="tier-badge us-tier-badge"
+                            title={
+                              u.forced_tier
+                                ? `Atanmış sabit seviye: ${forced?.label || u.forced_tier}`
+                                : tier
+                                ? `${tier.min_coffee}+ kahve`
+                                : u.tier
+                            }
+                          >
+                            {u.forced_tier ? "📌 " : ""}
                             {tierEmoji(tier)} {tier?.name || u.tier}
                           </span>
                         ) : (
-                          <span className="dt-sub">—</span>
+                          !u.custom_role && <span className="dt-sub">—</span>
+                        )}
+                        {u.is_student && (
+                          <span className="tier-badge" title="Öğrenci belgesi onaylı">
+                            🎓 Öğrenci
+                          </span>
                         )}
                       </td>
                       <td className="dt-num" data-label="Toplam">
@@ -535,6 +611,14 @@ export default function UsersPanel() {
                             title="Bedava kahve / yaprak ekle veya çıkar"
                           >
                             ☕ Bedava
+                          </button>
+                          <button
+                            className="mini-btn"
+                            disabled={!canAssignRole}
+                            onClick={() => setModal({ user: u, mode: "role" })}
+                            title="Rol ata veya kaldır (VIP vb.), kişiye özel seviye"
+                          >
+                            🏷️ Rol
                           </button>
                           <button
                             className="mini-btn"
@@ -640,6 +724,16 @@ export default function UsersPanel() {
           stampGoal={STAMP_GOAL}
           onClose={() => setModal(null)}
           onSet={adjust}
+        />
+      )}
+      {modal?.mode === "role" && (
+        <RoleModal
+          user={users.find((x) => x.id === modal.user.id) || modal.user}
+          displayName={displayName}
+          roles={roles}
+          tierOptions={tierOptions}
+          onClose={() => setModal(null)}
+          onSet={setUserRole}
         />
       )}
       {modal?.mode === "coupon" && (

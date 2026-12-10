@@ -3,9 +3,9 @@ import { CalendarCheck, Target, Users } from "lucide-react";
 import { supabase } from "../lib/supabase";
 
 // QR ekranının üstündeki hedef kartları — oturumdaki personelin günlük /
-// haftalık / aylık YENİ ÜYE hedefi ve gerçekleşen (supabase/staff_goals.sql →
-// my_staff_progress): kasada kaydolup ilk siparişini bu personelin QR'ıyla
-// veren müşteri sayısı. Hedefi yönetici Ayarlar > Panel Kullanıcıları'ndan
+// haftalık / aylık YENİ ÜYE hedefi ve gerçekleşen (serentycafe-app
+// migrations/20261212100600_staff_goals.sql → my_staff_progress): kasada
+// kaydolup ilk yaprağını bu personelden (QR ya da üye numarası) alan müşteri sayısı. Hedefi yönetici Ayarlar > Panel Kullanıcıları'ndan
 // girer. Hiç hedef yoksa (ör. yönetici hesabı) hiçbir şey çizilmez.
 
 const PERIODS = [

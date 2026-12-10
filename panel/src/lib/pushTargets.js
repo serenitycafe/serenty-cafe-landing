@@ -12,6 +12,11 @@
 // "Bildirim detayı" (boş yol) varsayılan: href null kalır, send-notification
 // '/notifications' gönderir — bildirim, Bildirimler ekranında görsel + tam
 // metinle açılır.
+//
+// "Web sayfası (https://)": Koordinat'taki gibi bağlantı bildirime dokununca
+// DEĞİL, uygulamadaki bildirim detayından açılır (notifications.link_url;
+// push verisindeki href yine /notifications). Seçici durumunda https adresi
+// launchUrl alanında tutulur; NotificationsPanel gönderirken linkUrl'e ayırır.
 // -----------------------------------------------------------------------------
 
 // param: ek bilgi isteyen hedefler → { kind: "record", table, labelField, label }
@@ -19,6 +24,8 @@
 export const PUSH_TARGETS = [
   { key: "detail", label: "Bildirim detayı (varsayılan · Bildirimler ekranı)", path: "" },
   { key: "home", label: "Ana sayfa", path: "/" },
+  { key: "card", label: "Dijital müdavim kartı (Huzur Kartı)", path: "/card" },
+  { key: "qr", label: "QR kodum (kasada okutulacak)", path: "/qr" },
   { key: "scan", label: "QR okut (yaprak / ücretsiz kahve)", path: "/scan" },
   { key: "rewards", label: "Ödüllerim (ücretsiz kahveler, kuponlar)", path: "/rewards" },
   { key: "history", label: "Kahve geçmişi", path: "/history" },
@@ -52,8 +59,14 @@ export const PUSH_TARGETS = [
     prefix: "/blog/",
     param: { kind: "record", table: "posts", labelField: "title", label: "Yazı" },
   },
+  { key: "fal", label: "Fal merkezi", path: "/fal" },
+  { key: "fal_coffee", label: "Kahve falı", path: "/fal/coffee" },
+  { key: "fal_tarot", label: "Tarot falı", path: "/fal/tarot" },
+  { key: "student", label: "Öğrenci doğrulama", path: "/student" },
   { key: "invite", label: "Arkadaşını davet et", path: "/invite" },
   { key: "feedback", label: "Görüş & öneri", path: "/feedback" },
+  { key: "notifications", label: "Bildirimler", path: "/notifications" },
+  { key: "url", label: "Web sayfası (https://)", param: { kind: "url", label: "Bağlantı" } },
 ];
 
 // Kayıt kimlikleri (campaigns/products/posts/games.id) ^[a-z0-9-]{2,60}$
@@ -66,13 +79,17 @@ export function buildLaunchUrl(key, param) {
   if (t.param?.kind === "record") {
     return ID_RE.test(v) ? { url: t.prefix + v } : { error: `${t.param.label} seç` };
   }
+  if (t.param?.kind === "url") {
+    return /^https:\/\/[^\s<>"]+$/i.test(v) && v.length <= 500 ? { url: v } : { error: "https:// ile başlayan bir bağlantı yaz" };
+  }
   return { url: t.path };
 }
 
 /** Kayıtlı href → seçici durumu (taslak / plan / geçmişten kopyala). */
 export function parseLaunchUrl(url) {
   const u = String(url || "").trim();
-  if (!u || u === "/notifications") return { key: "detail", param: "" };
+  if (!u) return { key: "detail", param: "" };
+  if (/^https:\/\//i.test(u)) return { key: "url", param: u };
   const rec = PUSH_TARGETS.find((x) => x.prefix && u.startsWith(x.prefix));
   if (rec) return { key: rec.key, param: u.slice(rec.prefix.length) };
   const t = PUSH_TARGETS.find((x) => x.path && x.path === u);

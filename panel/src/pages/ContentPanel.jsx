@@ -9,7 +9,8 @@ import { slugify } from "../lib/format";
 import { PRODUCT_ARTS } from "../lib/constants";
 import { useToast } from "../components/Toast.jsx";
 import AppImagePicker from "../components/AppImagePickerSerenity.jsx";
-import { fromLocalInput, toLocalInput } from "../components/smart/ContentExtras.jsx";
+import { fromLocalInput, toLocalInput, ScheduleFields, ScheduleBadge } from "../components/smart/ContentExtras.jsx";
+import { useLoyaltyConfig } from "../lib/useStampGoal";
 import BlogPanel from "./BlogPanel.jsx";
 import "../styles/ContentPanel.css";
 
@@ -32,6 +33,64 @@ import "../styles/ContentPanel.css";
 // hazır görsel; image_url boşsa uygulama onu çizer (bkz. lib/images.js).
 
 const bgImage = (url) => ({ backgroundImage: `url(${JSON.stringify(url)})` });
+
+// Duyuru ikonu seçenekleri (uygulamada Lucide ikonuyla eşleşir).
+// emoji: panelde görsel önizleme için.
+const ICON_OPTIONS = [
+  { key: "cafe", emoji: "☕", label: "Kahve" },
+  { key: "ribbon", emoji: "🎗️", label: "Rozet" },
+  { key: "gift", emoji: "🎁", label: "Hediye" },
+  { key: "star", emoji: "⭐", label: "Yıldız" },
+  { key: "megaphone", emoji: "📣", label: "Duyuru" },
+  { key: "sparkles", emoji: "✨", label: "Parıltı" },
+];
+const iconEmoji = (key) => ICON_OPTIONS.find((o) => o.key === key)?.emoji || "☕";
+
+// "Nasıl Çalışır" — app_settings 'home.how_it_works' (herkese açık ayar).
+// ⚠️ SAYILAR YER TUTUCU İLE YAZILIR: {damga} → kart hedefi, {bedava} → ödül adedi
+// (Ayarlar → Sadakat). Uygulama yer tutucuları sunucudaki ayarla değiştirir
+// (serentycafe-app src/components/home/HowItWorks.js), metin ayar değişince doğru kalır.
+const HIW_KEY = "home.how_it_works";
+const HIW_TAB = "how_it_works";
+const DEFAULT_HOW_IT_WORKS = {
+  eyebrow: "Kolay ve keyifli",
+  title: "Huzur Kartı Nasıl Çalışır?",
+  subtitle: "Daha fazla kahve, daha fazla ödül. Sadece 3 adımda hemen başla.",
+  steps: [
+    { title: "Kasadaki QR kodu okut", text: "Ödemeden önce kasadaki QR kodu uygulamayla okut, yaprağını al." },
+    { title: "Her kahvede bir yaprak kazan", text: "Her alışverişte yaprak biriktir, seviyeni yükselt." },
+    { title: "{damga} yaprak, {bedava} kahve bedava!", text: "{damga} yaprak biriktirdiğinde {bedava} kahven bizden." },
+  ],
+};
+// Uygulamada adımlar tek satırda yan yana; 4'ten fazlası telefonda sığmıyor.
+const HIW_MAX_STEPS = 4;
+// Görsel yüklenmemiş adımda uygulama kendi görselini sırayla kullanır.
+const HIW_DEFAULT_ART = [1, 2, 3].map((n) => `${import.meta.env.BASE_URL}how-it-works/step-${n}.webp`);
+
+// Panel durumu: adımlar { id, title, text, image } — id yalnız panelde.
+function hiwFromDb(h) {
+  const src = h && typeof h === "object" ? h : DEFAULT_HOW_IT_WORKS;
+  const steps = Array.isArray(src.steps) && src.steps.length ? src.steps : DEFAULT_HOW_IT_WORKS.steps;
+  return {
+    // `??`: panelde bilerek boşaltılan alan uygulamada da gizli kalır.
+    eyebrow: src.eyebrow ?? DEFAULT_HOW_IT_WORKS.eyebrow,
+    title: src.title || DEFAULT_HOW_IT_WORKS.title,
+    subtitle: src.subtitle ?? DEFAULT_HOW_IT_WORKS.subtitle,
+    steps: steps.map((s, i) => ({
+      id: newId(),
+      title: typeof s === "string" ? s : s?.title ?? "",
+      text: typeof s === "string" ? DEFAULT_HOW_IT_WORKS.steps[i]?.text ?? "" : s?.text ?? "",
+      image: typeof s?.image === "string" ? s.image : "",
+    })),
+  };
+}
+const hiwToDb = (h) => ({
+  eyebrow: h.eyebrow,
+  title: h.title,
+  subtitle: h.subtitle,
+  steps: h.steps.map((s) => ({ title: s.title, text: s.text, image: s.image || "" })),
+});
+const hiwImages = (h) => new Set(h.steps.map((s) => s.image).filter(Boolean));
 
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 6);
 
@@ -297,7 +356,42 @@ const SECTIONS = {
     },
     toDb: (it) => ({ reason: str(it.reason).trim(), note: str(it.note).trim(), is_active: !!it.is_active }),
   },
+  // Duyurular: anasayfadaki kısa bilgilendirme satırları. starts_at / ends_at
+  // İçerik Takvimi açıkken panelde planlanır; uygulama pencere dışındakini göstermez.
+  announcements: {
+    mod: "content",
+    table: "home_announcements",
+    pk: "id",
+    label: "Duyurular",
+    noun: "duyuru",
+    add: "Duyuru ekle",
+    image: false,
+    scheduled: true,
+    intro: "Anasayfadaki kısa bilgilendirme satırları.",
+    empty: () => ({ title: "", text: "", icon: "cafe", starts_at: null, ends_at: null, is_active: true }),
+    keyFrom: (it) => str(it.title).trim() || str(it.text).slice(0, 40) || "duyuru",
+    tileTitle: (it) => it.title?.trim() || "Başlıksız duyuru",
+    tileSub: (it) => it.text?.trim() || "",
+    validate: (it) => {
+      if (!str(it.title).trim() && !str(it.text).trim()) return "Bu duyurunun başlığı ve metni boş.";
+      if (it.starts_at && it.ends_at && new Date(it.ends_at) <= new Date(it.starts_at))
+        return "Yayından kaldırma zamanı, yayın zamanından sonra olmalı.";
+      return null;
+    },
+    toDb: (it) => ({
+      title: str(it.title).trim().slice(0, 80),
+      text: str(it.text).trim().slice(0, 240),
+      icon: it.icon || "cafe",
+      starts_at: it.starts_at || null,
+      ends_at: it.ends_at || null,
+      is_active: it.is_active !== false,
+    }),
+  },
 };
+// ScheduleFields / ScheduleBadge (Koordinat) publish_at / unpublish_at okur;
+// Serenity tablosunda starts_at / ends_at.
+const schedOf = (it) => ({ publish_at: it.starts_at || "", unpublish_at: it.ends_at || "" });
+const SCHED_FIELD = { publish_at: "starts_at", unpublish_at: "ends_at" };
 const LIST_KEYS = Object.keys(SECTIONS);
 // Ürün filtresinde "Yeni" çipi — gerçek bir kategori anahtarıyla çakışmasın diye sembol.
 const NEW_FILTER = Symbol("new");
@@ -307,7 +401,7 @@ const JOURNAL_TAB = "journal";
 const TABS = LIST_KEYS.flatMap((k) => {
   const t = { key: k, label: SECTIONS[k].label, mod: SECTIONS[k].mod };
   return k === "campaigns" ? [t, { key: JOURNAL_TAB, label: "Serenity Journal", mod: "content" }] : [t];
-});
+}).concat({ key: HIW_TAB, label: "Nasıl Çalışır", mod: "content" });
 // Ürünler sekmesinin alt bölümleri (Serenity'ye özel: kategori yönetimi ve
 // "Denediniz mi?" önerileri). Üst sırada tek "Ürünler" sekmesi görünür; alt
 // bölümler sekme altındaki çip satırından seçilir (?tab=categories / ?tab=picks).
@@ -478,6 +572,11 @@ export default function ContentPanel() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState(null); // NEW_FILTER = yalnız yeniler
   const [dragId, setDragId] = useState(null);
+  // "Nasıl Çalışır" (app_settings) ve sayılar için sadakat ayarı.
+  const loyalty = useLoyaltyConfig();
+  const [howItWorks, setHowItWorks] = useState(() => hiwFromDb(null));
+  // Akıllı Modüller → İçerik Takvimi: açıkken duyurularda yayın/bitiş planlama alanları.
+  const [calendarOn, setCalendarOn] = useState(false);
 
   // Veritabanındaki son hâl (JSON) — "kaydedilmemiş değişiklik" tespiti.
   const [savedJson, setSavedJson] = useState({});
@@ -517,7 +616,19 @@ export default function ContentPanel() {
     else extra.push(Promise.resolve({ data: [] }));
     if (keys.includes("stories")) extra.push(supabase.from("posts").select("id, title").order("published_at", { ascending: false }));
     else extra.push(Promise.resolve({ data: [] }));
-    const [res, [tr, po]] = await Promise.all([Promise.all(keys.map(fetchSection)), Promise.all(extra)]);
+    const hiwOn = can(access, "content");
+    extra.push(
+      hiwOn ? supabase.from("app_settings").select("value").eq("key", HIW_KEY).maybeSingle() : Promise.resolve({ data: null }),
+    );
+    extra.push(hiwOn ? supabase.rpc("content_calendar_enabled") : Promise.resolve({ data: false }));
+    const [res, [tr, po, hw, cal]] = await Promise.all([Promise.all(keys.map(fetchSection)), Promise.all(extra)]);
+    if (hiwOn) {
+      const hiw = hiwFromDb(hw.data?.value);
+      savedImagesRef.current[HIW_TAB] = hiwImages(hiw);
+      setHowItWorks(hiw);
+      setSavedJson((s) => ({ ...s, [HIW_TAB]: JSON.stringify(hiw) }));
+      setCalendarOn(cal.data === true);
+    }
     const failed = res.find((r) => r.error);
     if (failed) {
       console.error(failed.error);
@@ -534,13 +645,13 @@ export default function ContentPanel() {
     load();
   }, [load]);
 
-  const dirty = useMemo(
-    () =>
-      Object.fromEntries(
-        LIST_KEYS.map((k) => [k, savedJson[k] !== undefined && JSON.stringify(lists[k]) !== savedJson[k]]),
-      ),
-    [lists, savedJson],
-  );
+  const dirty = useMemo(() => {
+    const d = Object.fromEntries(
+      LIST_KEYS.map((k) => [k, savedJson[k] !== undefined && JSON.stringify(lists[k]) !== savedJson[k]]),
+    );
+    d[HIW_TAB] = savedJson[HIW_TAB] !== undefined && JSON.stringify(howItWorks) !== savedJson[HIW_TAB];
+    return d;
+  }, [lists, howItWorks, savedJson]);
   const anyDirty = Object.values(dirty).some(Boolean);
 
   // Kaydedilmemiş değişiklikle sekmeyi/pencereyi kapatmaya karşı uyarı.
@@ -726,6 +837,72 @@ export default function ContentPanel() {
     }
   }
 
+  // --- "Nasıl Çalışır" adım yardımcıları ---
+  const patchStep = (id, key, val) =>
+    setHowItWorks((h) => ({ ...h, steps: h.steps.map((s) => (s.id === id ? { ...s, [key]: val } : s)) }));
+  const moveStep = (i, dir) =>
+    setHowItWorks((h) => {
+      const j = i + dir;
+      if (j < 0 || j >= h.steps.length) return h;
+      const s = [...h.steps];
+      [s[i], s[j]] = [s[j], s[i]];
+      return { ...h, steps: s };
+    });
+
+  async function uploadStepImage(id, file) {
+    if (!file.type.startsWith("image/")) return toast.error("Lütfen bir resim dosyası seç.");
+    if (file.size > 10 * 1024 * 1024) return toast.error("Görsel 10 MB'den küçük olmalı.");
+    setUploading(`${HIW_TAB}:${id}`);
+    try {
+      // Eski görsel BURADA silinmez; kayıt başarılı olunca saveHowItWorks() temizler.
+      const url = await uploadMedia(file, "content", { id: "nasil-calisir" });
+      patchStep(id, "image", url);
+      toast.success("Görsel yüklendi — kaydetmeyi unutma");
+    } catch (e) {
+      console.error(e);
+      toast.error("Görsel yüklenemedi: " + errText(e));
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  async function saveHowItWorks() {
+    const cleaned = {
+      eyebrow: (howItWorks.eyebrow || "").trim(),
+      title: (howItWorks.title || "").trim() || DEFAULT_HOW_IT_WORKS.title,
+      subtitle: (howItWorks.subtitle || "").trim(),
+      steps: howItWorks.steps
+        .map((s) => ({
+          ...s,
+          // Başlık tek satır.
+          title: s.title.replace(/\s*\n\s*/g, " ").trim(),
+          text: s.text.trim(),
+        }))
+        .filter((s) => s.title || s.text || s.image),
+    };
+    if (!cleaned.steps.length) return toast.error("En az bir adım ekleyin.");
+    if (cleaned.steps.some((s) => !s.title)) return toast.error("Her adımın bir başlığı olmalı.");
+    setSaving(HIW_TAB);
+    const { data, error } = await supabase
+      .from("app_settings")
+      .update({ value: hiwToDb(cleaned) })
+      .eq("key", HIW_KEY)
+      .select("key");
+    setSaving(null);
+    if (error || !data?.length) {
+      console.error(error);
+      return toast.error("Kaydedilemedi: " + (error ? errText(error) : "ayar bulunamadı (migration çalıştırılmalı)"));
+    }
+    toast.success("Nasıl Çalışır kaydedildi");
+    setHowItWorks(cleaned);
+    setSavedJson((s) => ({ ...s, [HIW_TAB]: JSON.stringify(cleaned) }));
+    const now = hiwImages(cleaned);
+    (savedImagesRef.current[HIW_TAB] || new Set()).forEach((url) => {
+      if (!now.has(url)) deleteMedia(url);
+    });
+    savedImagesRef.current[HIW_TAB] = now;
+  }
+
   function switchTab(key) {
     // Hikâye → yazı bağlantısı listesi Journal'daki değişikliklerden sonra güncel olsun.
     if (key === "stories") {
@@ -816,7 +993,7 @@ export default function ContentPanel() {
         <div>
           <h1>Anasayfa İçeriği</h1>
           <p className="page-sub">
-            Uygulama anasayfasındaki fırsatlar, kampanyalar, Journal yazıları, hikâyeler ve ürünler.
+            Uygulama anasayfasındaki fırsatlar, kampanyalar, Journal yazıları, hikâyeler, ürünler ve duyurular.
             Düzenlemek için bir karta tıkla; değişiklikler kaydedince yayınlanır.
           </p>
         </div>
@@ -834,7 +1011,11 @@ export default function ContentPanel() {
                 onClick={() => switchTab(t.key)}
               >
                 {t.label}
-                {t.key !== JOURNAL_TAB && <span className="rv-badge">{lists[t.key].length}</span>}
+                {t.key !== JOURNAL_TAB && (
+                  <span className="rv-badge">
+                    {t.key === HIW_TAB ? howItWorks.steps.length : lists[t.key].length}
+                  </span>
+                )}
                 {group.some((k) => dirty[k]) && <span className="ct-dot" title="Kaydedilmemiş değişiklik" />}
               </button>
             );
@@ -860,6 +1041,157 @@ export default function ContentPanel() {
 
       {tab === JOURNAL_TAB ? (
         <BlogPanel embedded />
+      ) : tab === HIW_TAB ? (
+        <>
+          {/* Yapışkan eylem çubuğu */}
+          <div className="ct-bar">
+            <div className="ct-bar-info">
+              {dirty[HIW_TAB] ? (
+                <span className="ct-unsaved">● Kaydedilmemiş değişiklikler var</span>
+              ) : canEditMod("content") ? (
+                <span className="ct-saved">✓ Tüm değişiklikler kaydedildi</span>
+              ) : (
+                <span className="ct-saved">Yalnız görüntüleme yetkin var</span>
+              )}
+            </div>
+            {canEditMod("content") && (
+              <div className="ct-bar-actions">
+                <button
+                  className="btn-primary"
+                  disabled={saving === HIW_TAB || !dirty[HIW_TAB]}
+                  onClick={saveHowItWorks}
+                >
+                  {saving === HIW_TAB ? "Kaydediliyor…" : "Kaydet"}
+                </button>
+              </div>
+            )}
+          </div>
+          {/* ============ NASIL ÇALIŞIR — tek form + canlı önizleme ============ */}
+          <section className="ct-section ct-split">
+            <fieldset className="ct-form bl-fieldset" disabled={!canEditMod("content")}>
+              <p className="ct-intro">
+                Anasayfadaki “Huzur Kartı Nasıl Çalışır?” bölümü. Uygulamadaki her metin ve görsel buradan gelir.
+              </p>
+              <Field label="Üst başlık" hint="Küçük, büyük harfli üst satır. Boş bırakırsan gösterilmez.">
+                <input
+                  value={howItWorks.eyebrow}
+                  placeholder={DEFAULT_HOW_IT_WORKS.eyebrow}
+                  onChange={(e) => setHowItWorks((h) => ({ ...h, eyebrow: e.target.value }))}
+                />
+              </Field>
+              <Field
+                label="Başlık"
+                hint="İçinde “Nasıl Çalışır” geçerse o kısım uygulamada vurgulu renkte görünür. Tek satıra sığacak kadar kısa tut."
+              >
+                <input
+                  value={howItWorks.title}
+                  placeholder={DEFAULT_HOW_IT_WORKS.title}
+                  onChange={(e) => setHowItWorks((h) => ({ ...h, title: e.target.value }))}
+                />
+              </Field>
+              <Field label="Alt metin" hint="Boş bırakırsan gösterilmez.">
+                <textarea
+                  rows={2}
+                  value={howItWorks.subtitle}
+                  placeholder={DEFAULT_HOW_IT_WORKS.subtitle}
+                  onChange={(e) => setHowItWorks((h) => ({ ...h, subtitle: e.target.value }))}
+                />
+              </Field>
+
+              <span className="ct-label">Adımlar</span>
+              {howItWorks.steps.map((step, i) => (
+                <div className="hiw-edit" key={step.id}>
+                  <div className="hiw-edit-head">
+                    <span className="step-num">{i + 1}</span>
+                    <b>{i + 1}. adım</b>
+                    <div className="ct-step-btns">
+                      <button title="Yukarı" disabled={i === 0} onClick={() => moveStep(i, -1)}>
+                        ↑
+                      </button>
+                      <button
+                        title="Aşağı"
+                        disabled={i === howItWorks.steps.length - 1}
+                        onClick={() => moveStep(i, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        className="danger"
+                        title="Sil"
+                        disabled={howItWorks.steps.length === 1}
+                        onClick={() =>
+                          setHowItWorks((h) => ({ ...h, steps: h.steps.filter((s) => s.id !== step.id) }))
+                        }
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                  <div className="hiw-edit-body">
+                    <div className="hiw-edit-img">
+                      <ImagePicker
+                        value={step.image}
+                        aspect="270 / 218"
+                        uploading={uploading === `${HIW_TAB}:${step.id}`}
+                        disabled={!canEditMod("content")}
+                        onFile={(f) => uploadStepImage(step.id, f)}
+                        onClear={() => patchStep(step.id, "image", "")}
+                      />
+                      <span className="ct-hint">
+                        {step.image ? "Kaldırırsan varsayılan görsel kullanılır." : "Boşsa varsayılan görsel."}
+                      </span>
+                    </div>
+                    <div className="hiw-edit-fields">
+                      <Field label="Başlık *">
+                        <input
+                          value={step.title}
+                          placeholder={DEFAULT_HOW_IT_WORKS.steps[i]?.title || "Adım başlığı"}
+                          onChange={(e) => patchStep(step.id, "title", e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Açıklama">
+                        <textarea
+                          rows={3}
+                          value={step.text}
+                          placeholder={DEFAULT_HOW_IT_WORKS.steps[i]?.text || "Kısa açıklama"}
+                          onChange={(e) => patchStep(step.id, "text", e.target.value)}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {howItWorks.steps.length < HIW_MAX_STEPS ? (
+                <button
+                  className="btn-secondary ct-add-step"
+                  onClick={() =>
+                    setHowItWorks((h) => ({
+                      ...h,
+                      steps: [...h.steps, { id: newId(), title: "", text: "", image: "" }],
+                    }))
+                  }
+                >
+                  + Adım ekle
+                </button>
+              ) : (
+                <p className="ct-hint">
+                  En fazla {HIW_MAX_STEPS} adım — adımlar telefonda yan yana dizildiği için daha fazlası
+                  sığmıyor. 3 adım en iyi görünür.
+                </p>
+              )}
+              <p className="ct-tip">
+                <b>İpucu:</b> <code>{"{damga}"}</code> kart hedefine (şu an {loyalty.stampsPerCard} yaprak),{" "}
+                <code>{"{bedava}"}</code> ücretsiz kahve sayısına (şu an {loyalty.freePerCard}),{" "}
+                <code>{"{damga+1}"}</code> “kaçıncı kahve bedava” bilgisine dönüşür. Sayılar Ayarlar →
+                Sadakat&apos;ten gelir. Görseller saydam arka planlı PNG olursa en iyi sonucu verir.
+              </p>
+            </fieldset>
+            <div className="ct-preview-col">
+              <span className="ct-label">Uygulamadaki görünüm</span>
+              <HowItWorksPreview hiw={howItWorks} loyalty={loyalty} />
+            </div>
+          </section>
+        </>
       ) : sec ? (
         <>
           {/* Yapışkan eylem çubuğu — ekle / kaydet her zaman görünür */}
@@ -1019,6 +1351,8 @@ export default function ContentPanel() {
                         <span className="ct-ann-ic ct-ann-img" style={pickImg ? bgImage(pickImg) : undefined}>
                           {pickImg ? null : "☕"}
                         </span>
+                      ) : tab === "announcements" ? (
+                        <span className="ct-ann-ic">{iconEmoji(it.icon)}</span>
                       ) : (
                         <span className="ct-ann-ic">🗂️</span>
                       )}
@@ -1026,6 +1360,7 @@ export default function ContentPanel() {
                         <b className="ct-tile-title">
                           {tileTitle(tab, it)}
                           <StateBadge it={it} dated={sec.dated} />
+                          {sec.scheduled && calendarOn ? <ScheduleBadge item={schedOf(it)} /> : null}
                           {tab === "menu" && it.is_available === false ? (
                             <span className="sm-sched-badge ended">Tükendi</span>
                           ) : null}
@@ -1114,6 +1449,12 @@ export default function ContentPanel() {
               onToggleNew={() => toggleNew(edited._k)}
               onFile={(f) => uploadFor(editing.section, edited._k, f)}
             />
+            {SECTIONS[editing.section].scheduled && calendarOn ? (
+              <ScheduleFields
+                it={schedOf(edited)}
+                onPatch={(k, v) => patchItem(editing.section, edited._k, SCHED_FIELD[k], v || null)}
+              />
+            ) : null}
           </fieldset>
         </Drawer>
       )}
@@ -1443,6 +1784,45 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
     );
   }
 
+  if (section === "announcements") {
+    return (
+      <>
+        <Field label="Başlık" hint={count("title", 80)}>
+          {input("title", { maxLength: 80 })}
+        </Field>
+        <Field label="Metin" hint={count("text", 240)}>
+          {area("text", 3, { maxLength: 240 })}
+        </Field>
+        <span className="ct-label">İkon</span>
+        <div className="icon-picker">
+          {ICON_OPTIONS.map((ic) => (
+            <button
+              key={ic.key}
+              type="button"
+              className={"icon-opt" + ((it.icon || "cafe") === ic.key ? " on" : "")}
+              title={ic.label}
+              onClick={() => onPatch("icon", ic.key)}
+            >
+              <span className="icon-emoji">{ic.emoji}</span>
+              <span className="icon-name">{ic.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="ct-preview">
+          <span className="ct-label">Uygulamadaki görünüm</span>
+          <div className="announce-preview" style={{ marginTop: 0 }}>
+            <div className="ap-ic">{iconEmoji(it.icon)}</div>
+            <div className="ap-txt">
+              <b>{it.title || "Başlık"}</b>
+              <span>{it.text || "Metin"}</span>
+            </div>
+          </div>
+        </div>
+        {active("Pasif duyuru uygulamada gösterilmez.")}
+      </>
+    );
+  }
+
   if (section === "categories") {
     return (
       <>
@@ -1510,5 +1890,44 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
         </div>
       ) : null}
     </>
+  );
+}
+
+// -----------------------------------------------------------------------------
+// "Nasıl Çalışır" önizlemesi — uygulamadaki kartın sadeleştirilmiş kopyası
+// (serentycafe-app src/components/home/HowItWorks.js): üst başlık, iki renkli
+// başlık, alt metin, numaralı yan yana adım kartları.
+// -----------------------------------------------------------------------------
+const trUpper = (s) => s.replace(/i/g, "İ").replace(/ı/g, "I").toUpperCase();
+
+function HowItWorksPreview({ hiw, loyalty }) {
+  const fill = (t) =>
+    (t || "")
+      .replace(/\{damga\s*\+\s*1\}/gi, String(loyalty.stampsPerCard + 1))
+      .replace(/\{damga\}/gi, String(loyalty.stampsPerCard))
+      .replace(/\{bedava\}/gi, String(loyalty.freePerCard));
+  const title = fill(hiw.title.trim() || DEFAULT_HOW_IT_WORKS.title);
+  const cut = title.search(/nasıl\s+çalışır/i);
+  const [lead, accent] = cut > 0 ? [title.slice(0, cut), title.slice(cut)] : [title, ""];
+
+  return (
+    <div className="hiw-app">
+      {hiw.eyebrow.trim() ? <span className="hiw-app-eyebrow">{trUpper(fill(hiw.eyebrow))}</span> : null}
+      <b className="hiw-app-title">
+        {lead}
+        {accent ? <em>{accent}</em> : null}
+      </b>
+      {hiw.subtitle.trim() ? <p className="hiw-app-sub">{fill(hiw.subtitle)}</p> : null}
+      <div className="hiw-app-steps">
+        {hiw.steps.map((s, i) => (
+          <div className="hiw-app-card" key={s.id}>
+            <span className={"hiw-app-badge b" + (i % 3)}>{i + 1}</span>
+            <img src={s.image || HIW_DEFAULT_ART[i % HIW_DEFAULT_ART.length]} alt="" />
+            <b>{fill(s.title) || "Başlık"}</b>
+            {s.text.trim() ? <span>{fill(s.text)}</span> : null}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

@@ -22,12 +22,17 @@ const FeedbackPanel = lazy(() => import("./pages/FeedbackPanel.jsx"));
 const NotificationsPanel = lazy(() => import("./pages/NotificationsPanel.jsx"));
 const AnalyticsPanel = lazy(() => import("./pages/AnalyticsPanel.jsx"));
 const CustomerScreen = lazy(() => import("./pages/CustomerScreen.jsx"));
+const StudentVerificationPanel = lazy(() => import("./pages/StudentVerificationPanel.jsx"));
+const LevelDiscountsPanel = lazy(() => import("./pages/LevelDiscountsPanel.jsx"));
+const SmartModulesPanel = lazy(() => import("./pages/SmartModulesPanel.jsx"));
+const AppHealthPanel = lazy(() => import("./pages/AppHealthPanel.jsx"));
+const AppHealthIssue = lazy(() => import("./pages/AppHealthIssue.jsx"));
 
 // Birden çok modülün sekmesini taşıyan sayfalar: herhangi birine yetki yeter;
 // sekmeler kendi modülüne bakar (sayfanın içinde).
 export const CONTENT_MODULES = ["campaigns", "content", "menu"];
 export const ANALYTICS_MODULES = ["analytics", "dashboard"];
-export const SETTINGS_MODULES = ["settings", "loyalty", "games", "wheel", "audit", "content"];
+export const SETTINGS_MODULES = ["settings", "loyalty", "games", "wheel", "audit", "content", "qr"];
 
 // Chunk indirilirken gösterilen kısa yükleniyor durumu.
 function PageFallback() {
@@ -160,10 +165,16 @@ export default function App() {
                 <Route path="/kasa-hareketleri" element={guard("activity", <ActivityPanel />)} />
                 <Route path="/mudavim" element={guard("customers", <AdminPanel />)} />
                 <Route path="/kullanicilar" element={guard("customers", <UsersPanel />)} />
+                <Route path="/ogrenci-dogrulama" element={guard("students", <StudentVerificationPanel />)} />
                 <Route path="/seviyeler" element={guard("loyalty", <LevelsPanel />)} />
+                <Route path="/seviye-indirimleri" element={guard("discounts", <LevelDiscountsPanel />)} />
                 <Route path="/analiz" element={guard(ANALYTICS_MODULES, <AnalyticsPanel />)} />
                 <Route path="/icerik" element={guard(CONTENT_MODULES, <ContentPanel />)} />
                 <Route path="/ayarlar" element={guard(SETTINGS_MODULES, <SettingsPanel />)} />
+                {/* Akıllı Modüller — Ayarlar yetkisiyle (Koordinat ile aynı) */}
+                <Route path="/akilli-moduller" element={guard("settings", <SmartModulesPanel />)} />
+                <Route path="/uygulama-sagligi" element={guard("app_health", <AppHealthPanel />)} />
+                <Route path="/uygulama-sagligi/sorun/:id" element={guard("app_health", <AppHealthIssue />)} />
                 <Route path="/geri-bildirimler" element={guard("feedback", <FeedbackPanel />)} />
                 <Route path="/bildirim-gonder" element={guard("notifications", <NotificationsPanel />)} />
                 <Route path="/yasal" element={guard("legal", <LegalPanel />)} />

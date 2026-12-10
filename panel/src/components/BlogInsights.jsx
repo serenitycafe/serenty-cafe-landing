@@ -1,19 +1,19 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { supabase } from "../lib/supabase";
+import { imageSrc } from "../lib/images";
 
 // =============================================================================
-// Blog analizi — Analiz sayfasının Blog bölümü
+// Journal analizi — Analiz sayfasının Journal (Koordinat: Blog) bölümü
 // =============================================================================
-// Veri: analytics_blog_detail RPC (supabase/analytics_blog.sql), mobilin
-// gönderdiği olaylardan (useBlogReadSession). Aynı olaylar PostHog'da da var:
-// kişi bazlı akış / huni için orada blog_scroll_depth ve blog_post_exit.
+// Veri: analytics_blog_detail RPC (serentycafe-app migrations/…_content_analytics_parity.sql),
+// mobilin gönderdiği olaylardan (src/lib/journal.js → useJournalReadSession).
 //
 // Sorular:
-//   • Blog'a kaç kişi girdi, kaç yazı açıldı?
+//   • Journal'a kaç kişi girdi, kaç yazı açıldı?
 //   • Yazılar ne kadar okunuyor? → okunma oranı (sonuna gelen kişi / açan kişi)
 //   • Yazıda ne kadar kalıyorlar? → ortalama / tipik (medyan) aktif süre
-// Yazı başına "nereye kadar okundu" ve "ne kadar sonra çıktılar" detayı
-// panelden kaldırıldı (2026-10); veri RPC'de durmaya devam ediyor.
+// range: { from, to } (ms) — Analiz sayfasının yüklü dönemi. Kendi verisini yükler.
 // =============================================================================
 
 const fmt = (n) => (Number(n) || 0).toLocaleString("tr-TR");
@@ -29,36 +29,60 @@ const pct = (v) => (v == null ? "—" : `%${v}`);
 
 const SOURCES = {
   home: "Anasayfa şeridi",
-  list: "Blog listesi",
+  story: "Hikâyeler",
+  list: "Journal listesi",
   related: "İlgili yazılar",
-  link: "Yazı içi link / bildirim",
+  link: "Bildirim / bağlantı",
   bilinmiyor: "Diğer",
 };
 
-export default function BlogInsights({ detail, loading }) {
+export default function BlogInsights({ range, loading: parentLoading }) {
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const from = range?.from;
+  const to = range?.to;
+
+  useEffect(() => {
+    if (from == null || to == null) return undefined;
+    let alive = true;
+    setLoading(true);
+    supabase
+      .rpc("analytics_blog_detail", { p_from: new Date(from).toISOString(), p_to: new Date(to).toISOString() })
+      .then(({ data, error }) => {
+        if (!alive) return;
+        if (error) console.error(error);
+        setDetail(error ? null : data);
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [from, to]);
+
   const posts = useMemo(() => detail?.posts || [], [detail]);
   const t = detail?.totals || {};
   const srcTotal = (detail?.sources || []).reduce((a, b) => a + (Number(b.n) || 0), 0);
+  const busy = loading || parentLoading;
 
   return (
     <div className="analytics-block">
       <div className="an-block-head">
-        <div className="block-title" style={{ margin: 0 }}>Blog</div>
-        <Link className="an-note-link" to="/icerik?tab=blog">
+        <div className="block-title" style={{ margin: 0 }}>Journal</div>
+        <Link className="an-note-link" to="/icerik?tab=journal">
           Yazıları yönet →
         </Link>
       </div>
 
-      {loading ? (
+      {busy && !detail ? (
         <div className="chart-empty">Yükleniyor…</div>
       ) : !detail ? (
-        <div className="chart-empty">Blog analizi için supabase/analytics_blog.sql çalıştırılmalı.</div>
+        <div className="chart-empty">Journal analizi yüklenemedi.</div>
       ) : (
         <>
           <div className="gi-stats bi-stats">
             <div className="gi-stat">
               <b>{fmt(t.visitors)}</b>
-              <span>{"blog'a giren kişi"}</span>
+              <span>{"Journal'a giren kişi"}</span>
             </div>
             <div className="gi-stat">
               <b>{fmt(t.post_views)}</b>
@@ -91,26 +115,29 @@ export default function BlogInsights({ detail, loading }) {
                   <span>Derinlik</span>
                   <span>Yorum</span>
                 </div>
-                {posts.map((p) => (
-                  <div key={p.post_id} role="row" className="bi-tr">
-                    <span className="bi-title">
-                      <i style={p.cover_image ? { backgroundImage: `url(${JSON.stringify(p.cover_image)})` } : undefined} />
-                      <b>{p.title}</b>
-                    </span>
-                    <span>
-                      {fmt(p.views)}
-                      <small>{fmt(p.readers)} kişi</small>
-                    </span>
-                    <span>
-                      <b className={p.read_rate >= 50 ? "bi-good" : p.read_rate != null && p.read_rate < 25 ? "bi-bad" : ""}>
-                        {pct(p.read_rate)}
-                      </b>
-                    </span>
-                    <span>{fmtDur(p.avg_s)}</span>
-                    <span>{pct(p.avg_depth)}</span>
-                    <span>{fmt(p.reactions)}</span>
-                  </div>
-                ))}
+                {posts.map((p) => {
+                  const cover = imageSrc({ image_url: p.cover_image, image_key: p.image_key });
+                  return (
+                    <div key={p.post_id} role="row" className="bi-tr">
+                      <span className="bi-title">
+                        <i style={cover ? { backgroundImage: `url(${JSON.stringify(cover)})` } : undefined} />
+                        <b>{p.title}</b>
+                      </span>
+                      <span>
+                        {fmt(p.views)}
+                        <small>{fmt(p.readers)} kişi</small>
+                      </span>
+                      <span>
+                        <b className={p.read_rate >= 50 ? "bi-good" : p.read_rate != null && p.read_rate < 25 ? "bi-bad" : ""}>
+                          {pct(p.read_rate)}
+                        </b>
+                      </span>
+                      <span>{fmtDur(p.avg_s)}</span>
+                      <span>{pct(p.avg_depth)}</span>
+                      <span>{fmt(p.reactions)}</span>
+                    </div>
+                  );
+                })}
               </div>
 
               {srcTotal > 0 && (

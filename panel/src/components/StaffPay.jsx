@@ -5,7 +5,7 @@ import { fmt } from "./StaffGoals.jsx";
 // QR ekranının sağındaki "Aylık Prim ve Ücret Durumu" kartı.
 // Tutarlar ve eşik yönetici panelinden (Ayarlar > Panel Kullanıcıları >
 // Düzenle > Ücret ve prim) gelir; kazanç SUNUCUDA hesaplanır
-// (supabase/staff_goals.sql → my_staff_progress.pay). Burada hesap yok,
+// (migrations/20261212100600_staff_goals.sql → my_staff_progress.pay). Burada hesap yok,
 // yalnız gösterim — ekran ile bordro aynı sayıyı söylesin.
 // Ücret de prim de girilmemişse (pay = null) kart hiç çizilmez.
 

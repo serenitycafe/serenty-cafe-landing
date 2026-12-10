@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { errText, rpc } from "../lib/api";
-import { todayYmd } from "../lib/format";
 import { useToast } from "./Toast.jsx";
 
 // =============================================================================
-// GameAwardsSerenity — Koordinat GameAwards'ın Serenity uyarlaması
-// (Ayarlar → Oyun & Çark → Oyunlar)
+// GameAwardsSerenity — Koordinat GameAwards'ın Serenity uyarlaması (Ayarlar → Oyun & Fal → Oyunlar)
 // =============================================================================
-// Sunucu (serentycafe-app/supabase):
-//   admin_game_overview(p_month)  → ayın liderleri + ödül geçmişi
-//   award_game_winners(p_month)   → geçmiş bir ayın birincilerine ücretsiz kahve
-// DÖNEM: takvim ayı. Zamanlayıcı her gün geçen ayı ödüllendirir (idempotent);
-// panelden elle de tetiklenebilir. Koordinat'taki skor silme ve dağıtım planı
-// (gün/saat) Serenity'de olmadığı için yok.
+// Sunucu: serentycafe-app/supabase/migrations/20261212100100_fal_quests.sql
+//
+// DÖNEM: son dağıtımdan şu ana kadar. Uygulamadaki sıralama da aynı dönemi gösteriyor
+// (game_leaderboard p_month = null), yani burada "şu anki kazanan" olarak görünen kişi
+// uygulamada da 1. sırada.
+//   • Otomatik: her ayın seçilen günü + saatinde (TSİ) pg_cron dağıtır (game_award_tick).
+//   • Şimdi dağıt: o anki birincilere kahve + bildirim, yeni dönem başlar.
+//     Planlı dağıtım yine kendi gününde yapılır.
+// Oyun listesi sunucudan gelir (games.prize = true) — burada tekrar yazılmaz.
 
 const GAME_EMOJI = {
   "spoon-hit": "🥄",
@@ -23,47 +24,48 @@ const GAME_EMOJI = {
   "bean-chase": "🫘",
 };
 
-const thisMonth = () => todayYmd().slice(0, 7);
-const prevMonth = (ym) => {
-  const [y, m] = ym.split("-").map(Number);
-  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
-};
-const monthLabel = (v) => {
-  const ym = String(v || "").slice(0, 7);
-  if (!/^\d{4}-\d{2}$/.test(ym)) return "—";
-  return new Date(`${ym}-15T12:00:00Z`).toLocaleDateString("tr-TR", { month: "long", year: "numeric" });
+const CODES = {
+  invalid_day: "Gün 1–31 arasında olmalı.",
+  invalid_time: "Saat SS:DD biçiminde olmalı.",
+  invalid_coffees: "Kahve adedi 1–10 arasında olmalı.",
+  period_empty: "Dönem henüz başladı.",
+  not_found: "Skor bulunamadı (zaten silinmiş olabilir).",
 };
 
-function fmtWhen(iso) {
+const DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => i + 1);
+
+function fmtWhen(iso, withWeekday = false) {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("tr-TR", {
     timeZone: "Europe/Istanbul",
     day: "numeric",
     month: "long",
+    ...(withWeekday ? { weekday: "long" } : {}),
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
-const fmtScore = (n) => (Number(n) || 0).toLocaleString("tr-TR");
+function fmtScore(n) {
+  return (Number(n) || 0).toLocaleString("tr-TR");
+}
 
-export default function GameAwardsSerenity({ canAward, prizeRewards = 1, onAwarded }) {
+export default function GameAwardsSerenity({ canAward = true }) {
   const toast = useToast();
-  const [month, setMonth] = useState(thisMonth());
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const [plan, setPlan] = useState(null); // düzenlenen form
+  const [savingPlan, setSavingPlan] = useState(false);
   const [distributing, setDistributing] = useState(false);
-  const last = prevMonth(thisMonth());
+  const [deleting, setDeleting] = useState(null); // score_id
 
-  const load = useCallback(async (m) => {
+  const load = useCallback(async ({ resetPlan = false } = {}) => {
     setLoading(true);
     try {
-      const data = await rpc("admin_game_overview", { p_month: `${m}-01` });
+      const data = (await rpc("game_award_status")) || {};
       setStatus(data);
-      setFailed(false);
+      if (resetPlan) setPlan(data.schedule || { enabled: true, day: 1, time: "14:00", coffees: 1 });
     } catch (e) {
-      setFailed(true);
       toast.error("Ödül durumu alınamadı: " + errText(e));
     } finally {
       setLoading(false);
@@ -72,27 +74,75 @@ export default function GameAwardsSerenity({ canAward, prizeRewards = 1, onAward
   }, []);
 
   useEffect(() => {
-    load(month);
-  }, [load, month]);
+    load({ resetPlan: true });
+  }, [load]);
 
-  async function distribute() {
-    if (
-      !window.confirm(
-        `${monthLabel(last)} birincileri ödüllendirilsin mi?\n\nÖdüllü ve aktif her oyunun ay birincisine ${prizeRewards} ücretsiz kahve tanımlanır ve bildirim gider. Daha önce ödüllendirilmiş oyunlar atlanır.`,
-      )
-    )
-      return;
+  const games = status?.games || [];
+  const winners = games.filter((g) => g.enabled && g.top?.length > 0);
+  const coffees = status?.schedule?.coffees || 1;
+
+  async function savePlan() {
+    setSavingPlan(true);
+    try {
+      const data = await rpc(
+        "game_award_set_schedule",
+        {
+          p_enabled: plan.enabled !== false,
+          p_day: Number(plan.day),
+          p_time: plan.time,
+          p_coffees: Number(plan.coffees),
+        },
+        CODES,
+      );
+      toast.success(
+        data.next_run_at ? `Kaydedildi — sonraki dağıtım ${fmtWhen(data.next_run_at)}` : "Kaydedildi — otomatik dağıtım kapalı",
+      );
+      load({ resetPlan: true });
+    } catch (e) {
+      toast.error("Kaydedilemedi: " + errText(e));
+    } finally {
+      setSavingPlan(false);
+    }
+  }
+
+  async function distributeNow() {
+    const list = winners.map((g) => `• ${g.name}: ${g.top[0].name} (${fmtScore(g.top[0].score)} puan)`).join("\n");
+    const ok = window.confirm(
+      `Şu anki birincilere ${coffees}'er ücretsiz kahve tanımlanacak ve bildirim gidecek:\n\n` +
+        `${list}\n\n` +
+        `Sıralama sıfırlanır, yeni dönem başlar. Bu işlem geri alınamaz.`,
+    );
+    if (!ok) return;
+
     setDistributing(true);
     try {
-      const r = await rpc("award_game_winners", { p_month: `${last}-01` });
-      const n = (r?.winners || []).length;
-      toast.success(n ? `${n} oyuncu ödüllendirildi` : "Ödüllendirilecek yeni birinci yok (zaten verilmiş ya da oyuncu yok)");
-      load(month);
-      onAwarded?.();
+      const data = await rpc("game_award_distribute_now", { p_coffees: coffees }, CODES);
+      toast.success(
+        data.winners ? `${data.winners} kazanana ${data.coffees} kahve tanımlandı` : "Dönem kapatıldı — hiçbir oyunda skor yoktu",
+      );
+      load();
     } catch (e) {
       toast.error("Dağıtılamadı: " + errText(e));
     } finally {
       setDistributing(false);
+    }
+  }
+
+  async function deleteScore(game, row) {
+    const ok = window.confirm(
+      `${row.name} kullanıcısının ${game.name} skoru (${fmtScore(row.score)} puan) silinsin mi?\n\n` +
+        `Hileli/şüpheli skorlar için. Kişinin bu dönemdeki bir sonraki en iyi skoru sayılır.`,
+    );
+    if (!ok) return;
+    setDeleting(row.score_id);
+    try {
+      await rpc("admin_delete_game_score", { p_id: row.score_id }, CODES);
+      toast.success("Skor silindi");
+      load();
+    } catch (e) {
+      toast.error("Skor silinemedi: " + errText(e));
+    } finally {
+      setDeleting(null);
     }
   }
 
@@ -103,96 +153,167 @@ export default function GameAwardsSerenity({ canAward, prizeRewards = 1, onAward
       </div>
     );
   }
-  if (!status || failed) {
+  if (!status) {
     return (
       <div className="settings-card" style={{ marginTop: 20 }}>
         <p className="hint">Ödül bilgisi alınamadı.</p>
-        <button className="btn-secondary" onClick={() => load(month)}>
+        <button className="btn-secondary" onClick={() => load({ resetPlan: true })}>
           Tekrar dene
         </button>
       </div>
     );
   }
 
-  const games = status.games || [];
-  const names = Object.fromEntries(games.map((g) => [g.id, g.name]));
-  const history = (status.awards || []).slice(0, 10);
+  const history = (status.history || []).slice(0, 10);
 
   return (
     <>
-      {/* ---- 1) AYIN LİDERLERİ + GEÇEN AYI ÖDÜLLENDİR ---- */}
+      {/* ---- 1) ŞU ANKİ KAZANANLAR + ŞİMDİ DAĞIT ---- */}
       <div className="settings-card" style={{ marginTop: 20 }}>
         <div className="settings-card-head">
           <div>
-            <h3>🏆 Ayın Liderleri</h3>
+            <h3>🏆 Şu Anki Kazananlar</h3>
             <p className="settings-card-sub">
-              {monthLabel(status.month || month)} · her oyunun ilk 10&apos;u · ödüller ay bitince otomatik dağıtılır
+              {fmtWhen(status.period_start)} tarihinden beri
+              {status.next_run_at ? ` · otomatik dağıtım ${fmtWhen(status.next_run_at, true)}` : " · otomatik dağıtım kapalı"}
             </p>
           </div>
-          <div className="st-head-actions">
-            <input
-              type="month"
-              className="filter-select st-month"
-              aria-label="Ay"
-              value={month}
-              max={thisMonth()}
-              onChange={(e) => e.target.value && setMonth(e.target.value)}
-            />
-            {canAward && (
-              <button className="btn-primary" disabled={distributing} onClick={distribute}>
-                {distributing ? "Dağıtılıyor…" : "Geçen ayı ödüllendir"}
-              </button>
-            )}
-          </div>
+          {canAward && (
+            <button
+              className="btn-primary"
+              disabled={distributing || winners.length === 0}
+              onClick={distributeNow}
+              title={winners.length === 0 ? "Bu dönemde hiçbir oyunda skor yok" : ""}
+            >
+              {distributing ? "Dağıtılıyor…" : "Şimdi dağıt"}
+            </button>
+          )}
         </div>
 
         <div className="ga-games">
-          {games.map((g) => {
-            const on = g.is_active && g.prize;
-            return (
-              <div className={"ga-game" + (on ? "" : " off")} key={g.id}>
-                <div className="ga-game-head">
-                  <span className="ga-emoji">{GAME_EMOJI[g.id] || "🎲"}</span>
-                  <b>{g.name}</b>
-                  <span className="ga-players">
-                    {!g.is_active
-                      ? "Pasif — ödül verilmez"
-                      : !g.prize
-                        ? "Ödülsüz"
-                        : `${fmtScore(g.players)} oyuncu · ${fmtScore(g.plays)} oyun`}
-                  </span>
-                </div>
-                {g.award && (
-                  <div className="ga-empty">
-                    🏅 {g.award.user ? `${g.award.user} · ${fmtScore(g.award.score)} puan · ${g.award.rewards} kahve` : "Bu ay için oyuncu yoktu"}
-                  </div>
-                )}
-                {(g.top || []).length === 0 ? (
-                  <div className="ga-empty">Bu dönemde skor yok</div>
-                ) : (
-                  g.top.map((r, i) => (
-                    <div className={"ga-row" + (i === 0 ? " first" : "")} key={`${r.member_code}-${i}`}>
-                      <span className="ga-rank">{["🥇", "🥈", "🥉"][i] || i + 1}</span>
-                      <span className="ga-name">
-                        {r.name} <span className="dt-sub">#{r.member_code}</span>
-                      </span>
-                      <b className="ga-score">{fmtScore(r.score)}</b>
-                    </div>
-                  ))
-                )}
+          {games.map((g) => (
+            <div className={"ga-game" + (g.enabled ? "" : " off")} key={g.game}>
+              <div className="ga-game-head">
+                <span className="ga-emoji">{GAME_EMOJI[g.game] || "🎲"}</span>
+                <b>{g.name}</b>
+                <span className="ga-players">{g.enabled ? `${fmtScore(g.players)} oyuncu` : "Kapalı — ödül verilmez"}</span>
               </div>
-            );
-          })}
+              {g.top.length === 0 ? (
+                <div className="ga-empty">Bu dönemde skor yok</div>
+              ) : (
+                g.top.map((r) => (
+                  <div className={"ga-row" + (r.rank === 1 ? " first" : "")} key={r.score_id}>
+                    <span className="ga-rank">{["🥇", "🥈", "🥉"][r.rank - 1] || r.rank}</span>
+                    <span className="ga-name">{r.name}</span>
+                    <b className="ga-score">{fmtScore(r.score)}</b>
+                    {canAward && (
+                      <button
+                        className="ga-del"
+                        title="Skoru sil (hileli/şüpheli)"
+                        aria-label={`${r.name} skorunu sil`}
+                        disabled={deleting === r.score_id}
+                        onClick={() => deleteScore(g, r)}
+                      >
+                        {deleting === r.score_id ? "…" : "✕"}
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          ))}
         </div>
 
         <p className="hint" style={{ margin: "14px 0 0" }}>
-          Ödüllü ve aktif her oyunun ay 1.&apos;sine {prizeRewards} ücretsiz kahve tanımlanır, push ve uygulama içi
-          bildirim gider. Sunucu her gün geçen ayı kontrol eder; <b>Geçen ayı ödüllendir</b> bunu hemen yapar. Aynı ay
-          ikinci kez ödüllendirilmez.
+          Her oyunun 1.&apos;sine {coffees} ücretsiz kahve tanımlanır, push ve uygulama içi bildirim gider.{" "}
+          <b>Şimdi dağıt</b> sıralamayı sıfırlayıp yeni dönemi başlatır; planlı dağıtım yine kendi gününde yapılır.
         </p>
       </div>
 
-      {/* ---- 2) SON ÖDÜLLER ---- */}
+      {/* ---- 2) OTOMATİK DAĞITIM PLANI ---- */}
+      {plan && (
+        <div className="settings-card">
+          <div className="settings-card-head">
+            <div>
+              <h3>⏰ Otomatik Dağıtım</h3>
+              <p className="settings-card-sub">
+                {plan.enabled !== false
+                  ? `Her ayın ${plan.day}. günü, saat ${plan.time} (Türkiye saati)`
+                  : "Kapalı — ödüller yalnızca “Şimdi dağıt” ile verilir"}
+              </p>
+            </div>
+            {canAward && (
+              <button className="btn-primary" disabled={savingPlan} onClick={savePlan}>
+                {savingPlan ? "Kaydediliyor…" : "Kaydet"}
+              </button>
+            )}
+          </div>
+
+          <label className="toggle-row">
+            <div className="toggle-info">
+              <span className="toggle-label">Otomatik dağıt</span>
+              <span className="toggle-desc">Kapalıyken yalnızca elle dağıtılır</span>
+            </div>
+            <span className="switch">
+              <input
+                type="checkbox"
+                checked={plan.enabled !== false}
+                disabled={!canAward}
+                onChange={(e) => setPlan((p) => ({ ...p, enabled: e.target.checked }))}
+              />
+              <span className="slider" />
+            </span>
+          </label>
+
+          <div className="ga-plan-grid">
+            <div className="field">
+              <label htmlFor="ga-day">Ayın günü</label>
+              <select
+                id="ga-day"
+                className="ga-select"
+                value={plan.day}
+                disabled={!canAward || plan.enabled === false}
+                onChange={(e) => setPlan((p) => ({ ...p, day: Number(e.target.value) }))}
+              >
+                {DAY_OPTIONS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                    {d > 28 ? " (kısa ayda son gün)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="ga-time">Saat</label>
+              <input
+                id="ga-time"
+                type="time"
+                value={plan.time}
+                disabled={!canAward || plan.enabled === false}
+                onChange={(e) => setPlan((p) => ({ ...p, time: e.target.value }))}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="ga-coffees">Kahve / kazanan</label>
+              <input
+                id="ga-coffees"
+                type="number"
+                min={1}
+                max={10}
+                value={plan.coffees}
+                disabled={!canAward}
+                onChange={(e) => setPlan((p) => ({ ...p, coffees: e.target.value }))}
+              />
+            </div>
+          </div>
+          <p className="field-hint" style={{ marginTop: 10 }}>
+            Dağıtım seçilen saatten sonraki 5 dakika içinde yapılır. Bu ayın günü geçmişse plan gelecek aydan başlar. Kahve
+            adedi elle dağıtımda da kullanılır.
+          </p>
+        </div>
+      )}
+
+      {/* ---- 3) SON ÖDÜLLER ---- */}
       <div className="settings-card">
         <div className="settings-card-head">
           <div>
@@ -201,22 +322,23 @@ export default function GameAwardsSerenity({ canAward, prizeRewards = 1, onAward
           </div>
         </div>
         {history.length === 0 ? (
-          <p className="hint" style={{ margin: 0 }}>Henüz ödül verilmedi.</p>
+          <p className="hint" style={{ margin: 0 }}>
+            Henüz ödül verilmedi.
+          </p>
         ) : (
           <div className="ga-history">
             {history.map((h, i) => (
-              <div className="ga-hrow" key={`${h.game_id}-${h.month}-${i}`}>
-                <span className="ga-emoji">{GAME_EMOJI[h.game_id] || "🎲"}</span>
+              <div className="ga-hrow" key={`${h.game}-${h.awarded_at}-${i}`}>
+                <span className="ga-emoji">{GAME_EMOJI[h.game] || "🎲"}</span>
                 <div className="ga-hmain">
-                  <b>{h.user ? `${h.user}${h.member_code ? ` #${h.member_code}` : ""}` : "Oyuncu yok"}</b>
+                  <b>{h.name || "Silinmiş kullanıcı"}</b>
                   <span>
-                    {names[h.game_id] || h.game_id} · {h.score != null ? `${fmtScore(h.score)} puan · ` : ""}
-                    {h.rewards} kahve
+                    {h.game_name || h.game} · {fmtScore(h.score)} puan · {h.coffees} kahve
                   </span>
                 </div>
                 <div className="ga-hwhen">
                   <span>{fmtWhen(h.awarded_at)}</span>
-                  <span className="ga-tag">{monthLabel(h.month)}</span>
+                  <span className="ga-tag">{h.trigger === "manual" ? "elle" : "otomatik"}</span>
                 </div>
               </div>
             ))}

@@ -1,15 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "../lib/supabase";
 
 // =============================================================================
 // Kayıtlar — Analiz sayfasının üye kaydı bölümü
 // =============================================================================
-// Veri: analytics_acquisition RPC (supabase/app_installs.sql) — sayfa açılırken
-// doğrudan DB'den. YALNIZ KAYITLAR (2026-10-10, kullanıcı kararı: mağaza
-// indirmeleri gecikmeli/tutarsızdı; kurulum, cihaz modeli, OS, platform payı
-// ve kurulumdan üyeliğe bölümleri istenmedi).
-//   • Kayıt     profiles.created_at
-//   • Platform  hesabın ilk bağlı cihazı — OneSignal cihaz listesinden
-//               (installs-sync, saatlik). Cihazı hiç kaydolmamış az sayıda
+// Veri: analytics_acquisition RPC (serentycafe-app/supabase/migrations/
+// 20261212100700_content_analytics_parity_2.sql) — bileşen seçili dönem için
+// kendisi yükler. YALNIZ KAYITLAR (Koordinat kararıyla aynı).
+//   • Kayıt     profiles.created_at (müşteriler)
+//   • Platform  hesabın ilk bağlı cihazı — uygulamanın kurulum kaydından
+//               (track_app_install; installs-sync saatlik eşleştirir), yoksa
+//               push token'ı / uygulama olayları. Cihazı bilinmeyen az sayıda
 //               üye "bilinmiyor".
 //
 // Bölümler: ana sayılar · seçili dönem grafiği · tüm zamanlar (günlük /
@@ -192,7 +193,39 @@ const HIST_UNITS = [
 
 const changeTxt = (ch) => (ch == null ? "—" : `${ch > 0 ? "▲" : ch < 0 ? "▼" : "±"} %${Math.abs(ch)}`);
 
-export default function AcquisitionInsights({ detail, loading, range, bucket, minCols = 1, periodVs }) {
+// Analiz sayfası: period = yüklü dönem (resolveRange: from/to/prev ms, bucket, vs).
+export default function AcquisitionInsights({ period, loading: parentLoading, minCols = 1 }) {
+  const [detail, setDetail] = useState(null);
+  const [busy, setBusy] = useState(true);
+  const req = useRef(0);
+  const iso = (ms) => new Date(ms).toISOString();
+  const range = useMemo(
+    () => (period ? { from: iso(period.from), to: iso(period.to) } : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [period?.from, period?.to],
+  );
+  const bucket = period?.bucket || "day";
+  const periodVs = period?.vs || "";
+  useEffect(() => {
+    if (!period) return;
+    const id = ++req.current;
+    setBusy(true);
+    supabase
+      .rpc("analytics_acquisition", {
+        p_from: iso(period.from),
+        p_to: iso(period.to),
+        p_prev_from: iso(period.prev.from),
+        p_prev_to: iso(period.prev.to),
+        p_bucket: bucket,
+      })
+      .then(({ data, error }) => {
+        if (id !== req.current) return;
+        setDetail(error ? null : data);
+        setBusy(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period?.from, period?.to, period?.prev?.from, period?.prev?.to, bucket]);
+  const loading = parentLoading || busy;
   const [asTable, setAsTable] = useState(false);
   const [histUnit, setHistUnit] = useState("week");
   const [histTable, setHistTable] = useState(false);
@@ -236,7 +269,7 @@ export default function AcquisitionInsights({ detail, loading, range, bucket, mi
       {loading ? (
         <div className="chart-empty">Yükleniyor…</div>
       ) : !detail ? (
-        <div className="chart-empty">Bu bölüm için supabase/app_installs.sql çalıştırılmalı.</div>
+        <div className="chart-empty">Kayıt verisi okunamadı (20261212100700_content_analytics_parity_2 migration’ı kurulu mu?).</div>
       ) : (
         <>
           {/* 1) Seçili dönemin ana sayıları */}

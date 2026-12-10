@@ -7,10 +7,14 @@
 //
 // ⚠️ Alıcıları AI SEÇMEZ: segment kuralları sunucuda (campaign_segment_users).
 // AI'a yalnızca toplu sayılar gider. Gönderim/hediye yalnızca "Gönder"
-// onayından sonra, sunucuda tek işlemde yapılır (supabase/ai_campaigns.sql).
+// onayından sonra, sunucuda tek işlemde yapılır (serentycafe-app/supabase/migrations/
+// 20261212100700_content_analytics_parity_2.sql · functions/ai-campaigns). Serenity'de
+// tablolar ai_reports / ai_campaigns; yazma işlemleri Analiz düzenleme yetkisi ister.
 // =============================================================================
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { invokeFn } from "../lib/api";
+import { can, usePanelAccess } from "../lib/panelAccess";
 import { useToast } from "./Toast.jsx";
 
 const TITLE_MAX = 60;
@@ -19,9 +23,9 @@ const DAYS = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
 const DOW_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Pazartesiden başla
 const REWARDS = [
   { key: "none", label: "Hediye yok", hint: "Yalnızca bildirim" },
-  { key: "stamps", label: "Damga", hint: "1–5 damga, hemen karta eklenir", min: 1, max: 5 },
-  { key: "free_coffee", label: "Bedava kahve", hint: "1–3 kahve, hemen tanımlanır", min: 1, max: 3 },
-  { key: "discount", label: "İndirim", hint: "%5–50, kasada tek kullanımlık", min: 5, max: 50 },
+  { key: "stamps", label: "Yaprak", hint: "1–5 yaprak, hemen karta eklenir", min: 1, max: 5 },
+  { key: "free_coffee", label: "Ücretsiz kahve", hint: "1–3 kahve, hemen tanımlanır", min: 1, max: 3 },
+  { key: "discount", label: "İndirim kuponu", hint: "%5–50, kasada tek kullanımlık", min: 5, max: 50 },
 ];
 const IMPACT = { high: "Yüksek etki", medium: "Orta etki", low: "Düşük etki" };
 const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString("tr-TR"));
@@ -31,9 +35,9 @@ const fmtDate = (d) =>
 function rewardLabel(c) {
   switch (c.reward_type) {
     case "stamps":
-      return `${c.reward_amount} damga`;
+      return `${c.reward_amount} yaprak`;
     case "free_coffee":
-      return `${c.reward_amount} bedava kahve`;
+      return `${c.reward_amount} ücretsiz kahve`;
     case "discount":
       return `%${c.reward_amount} indirim · ${c.reward_valid_days} gün`;
     default:
@@ -41,21 +45,8 @@ function rewardLabel(c) {
   }
 }
 
-async function call(body) {
-  const { data, error } = await supabase.functions.invoke("ai-campaigns", { body });
-  if (error) {
-    let msg = error.message;
-    try {
-      const j = await error.context?.json?.();
-      if (j?.message) msg = j.message;
-    } catch {
-      /* yut */
-    }
-    throw new Error(msg);
-  }
-  if (data && data.success === false) throw new Error(data.message || "İşlem başarısız");
-  return data;
-}
+// Edge function: { ok:false, code, message } → ApiError (Türkçe mesaj).
+const call = (body) => invokeFn("ai-campaigns", body);
 
 // ----------------------------------------------------------------------------- ısı haritası
 function Heatmap({ cells }) {
@@ -103,6 +94,7 @@ function Heatmap({ cells }) {
 // ----------------------------------------------------------------------------- editör
 export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
   const toast = useToast();
+  const canEdit = can(usePanelAccess(), "analytics", true);
   const [c, setC] = useState(campaign);
   const [busy, setBusy] = useState(null); // "save" | "regen" | "test" | "send" | "count"
   const [dirty, setDirty] = useState(false);
@@ -111,7 +103,7 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
   const [agree, setAgree] = useState(false);
   const seg = catalog.find((s) => s.key === c.segment);
   const reward = REWARDS.find((r) => r.key === c.reward_type) || REWARDS[0];
-  const locked = c.status !== "draft";
+  const locked = c.status !== "draft" || !canEdit;
 
   const patch = (p) => {
     setC((prev) => ({ ...prev, ...p }));
@@ -216,11 +208,11 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
   const receivers = audience - holdout;
   const cost =
     c.reward_type === "stamps"
-      ? `${fmt(receivers)} kişiye ${c.reward_amount} damga (toplam ${fmt(receivers * c.reward_amount)} damga)`
+      ? `${fmt(receivers)} kişiye ${c.reward_amount} yaprak (toplam ${fmt(receivers * c.reward_amount)} yaprak)`
       : c.reward_type === "free_coffee"
-        ? `${fmt(receivers)} kişiye ${c.reward_amount} bedava kahve (en fazla ${fmt(receivers * c.reward_amount)} kahve)`
+        ? `${fmt(receivers)} kişiye ${c.reward_amount} ücretsiz kahve (en fazla ${fmt(receivers * c.reward_amount)} kahve)`
         : c.reward_type === "discount"
-          ? `${fmt(receivers)} kişiye %${c.reward_amount} indirim hakkı (${c.reward_valid_days} gün, kullanan kadar)`
+          ? `${fmt(receivers)} kişiye %${c.reward_amount} indirim kuponu (${c.reward_valid_days} gün, kullanan kadar)`
           : "Hediye yok";
   const variantsOk = c.variants.every((v) => v.title?.trim() && v.message?.trim());
 
@@ -302,7 +294,7 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
               </div>
             </div>
             <p className="field-hint">
-              Kampanya bildirimlerini kapatan kullanıcılar ve yöneticiler her zaman hariçtir.
+              Ticari ileti izni vermeyen ya da kampanya bildirimlerini kapatan müşteriler ve panel kullanıcıları her zaman hariçtir.
             </p>
           </section>
 
@@ -358,7 +350,7 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
             )}
             <p className="field-hint">
               <b>Maliyet:</b> {cost}.
-              {c.reward_type === "discount" && " İndirim, kasada bir sonraki QR okutmada seviye indiriminden yüksekse otomatik uygulanır."}
+              {c.reward_type === "discount" && " Kupon müşterinin Kuponlarım listesine düşer; kasada QR okuturken “kupon kullan” ile tek seferde uygulanır."}
             </p>
           </section>
 
@@ -408,7 +400,7 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
                     </div>
                     {/* Telefon önizlemesi */}
                     <div className="ai-push-preview">
-                      <span className="ai-push-app">☕ Koordinat Coffee</span>
+                      <span className="ai-push-app">🍃 Serenity Cafe</span>
                       <b>{v.title || "Başlık"}</b>
                       <span>{v.message || "Mesaj"}</span>
                     </div>
@@ -529,6 +521,8 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
 // ----------------------------------------------------------------------------- ana bileşen
 export default function AiCampaigns() {
   const toast = useToast();
+  // Rapor üretme / kampanya yazma Analiz DÜZENLEME yetkisi ister; görüntüleme yetkisi yalnız okur.
+  const canEdit = can(usePanelAccess(), "analytics", true);
   const [report, setReport] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [catalog, setCatalog] = useState([]);
@@ -537,11 +531,9 @@ export default function AiCampaigns() {
   const [editing, setEditing] = useState(null);
 
   const load = useCallback(async () => {
-    const [r, c, cat] = await Promise.all([
-      supabase.from("ai_reports").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
-      supabase.from("campaigns").select("*").neq("status", "cancelled").order("created_at", { ascending: false }).limit(30),
-      supabase.rpc("campaign_segment_catalog"),
-    ]);
+    const reportQ = supabase.from("ai_reports").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const campaignsQ = supabase.from("ai_campaigns").select("*").neq("status", "cancelled").order("created_at", { ascending: false }).limit(30);
+    const [r, c, cat] = await Promise.all([reportQ, campaignsQ, supabase.rpc("ai_campaign_segment_catalog")]);
     setReport(r.data || null);
     setCampaigns(c.data || []);
     setCatalog(cat.data || []);
@@ -626,9 +618,11 @@ export default function AiCampaigns() {
             sunucu kurallarla seçer, hiçbir şey onayın olmadan gönderilmez.
           </p>
         </div>
-        <button className="btn-secondary" onClick={generate} disabled={!!busy}>
-          {busy === "report" ? "Analiz ediliyor…" : "Şimdi analiz et"}
-        </button>
+        {canEdit && (
+          <button className="btn-secondary" onClick={generate} disabled={!!busy}>
+            {busy === "report" ? "Analiz ediliyor…" : "Şimdi analiz et"}
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -685,7 +679,7 @@ export default function AiCampaigns() {
                 </div>
                 <p>{r.why}</p>
                 {r.expected && <p className="field-hint">Beklenen: {r.expected}</p>}
-                <div className="ai-rec-actions">
+                {canEdit && <div className="ai-rec-actions">
                   <button className="btn-primary" disabled={!!busy || !r.audience} onClick={() => draftFrom(r)}>
                     {busy === r.key ? "Taslaklar yazılıyor…" : "Kampanya oluştur"}
                   </button>
@@ -696,7 +690,7 @@ export default function AiCampaigns() {
                   >
                     Yalnızca bildirim
                   </button>
-                </div>
+                </div>}
               </div>
             ))}
             {!rep.recommendations?.length && <div className="empty">Bu raporda öneri yok.</div>}
@@ -706,9 +700,11 @@ export default function AiCampaigns() {
 
       <div className="an-block-head ai-camp-head">
         <h4 className="ai-sub">Kampanyalar</h4>
-        <button className="btn-secondary" disabled={!!busy || !catalog.length} onClick={() => draftFrom(null)}>
-          {busy === "custom" ? "Hazırlanıyor…" : "+ Kendi kampanyanı oluştur"}
-        </button>
+        {canEdit && (
+          <button className="btn-secondary" disabled={!!busy || !catalog.length} onClick={() => draftFrom(null)}>
+            {busy === "custom" ? "Hazırlanıyor…" : "+ Kendi kampanyanı oluştur"}
+          </button>
+        )}
       </div>
       {campaigns.length === 0 ? (
         <div className="empty">Henüz kampanya yok.</div>
@@ -737,7 +733,7 @@ export default function AiCampaigns() {
                           Kontrol: <b>%{res.holdout.rate}</b> ({fmt(res.holdout.converted)}/{fmt(res.holdout.recipients)})
                         </span>
                       )}
-                      {c.reward_type === "discount" && <span>İndirim kullanan: {fmt(c.results?.perks_used)}</span>}
+                      {c.reward_type === "discount" && <span>Kupon kullanan: {fmt(c.results?.perks_used)}</span>}
                       {!variantKeys.length && <span>Sonuçlar ölçülüyor…</span>}
                       {c.results?.final && <span className="an-pill">kesin</span>}
                     </div>
@@ -747,20 +743,24 @@ export default function AiCampaigns() {
                   {c.status === "draft" ? (
                     <>
                       <button className="btn-primary" onClick={() => setEditing(c)}>
-                        Düzenle
+                        {canEdit ? "Düzenle" : "Görüntüle"}
                       </button>
-                      <button className="btn-secondary" onClick={() => cancel(c)}>
-                        Sil
-                      </button>
+                      {canEdit && (
+                        <button className="btn-secondary" onClick={() => cancel(c)}>
+                          Sil
+                        </button>
+                      )}
                     </>
                   ) : (
                     <>
                       <button className="btn-secondary" onClick={() => setEditing(c)}>
                         Görüntüle
                       </button>
-                      <button className="btn-secondary" disabled={busy === c.id} onClick={() => refresh(c)}>
-                        {busy === c.id ? "…" : "Sonuçları yenile"}
-                      </button>
+                      {canEdit && (
+                        <button className="btn-secondary" disabled={busy === c.id} onClick={() => refresh(c)}>
+                          {busy === c.id ? "…" : "Sonuçları yenile"}
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

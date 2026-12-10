@@ -24,6 +24,8 @@ function cleanResult(r) {
     earnedFree: !!r.earnedFree,
     freeRemaining: n(r.freeRemaining),
     coupon: typeof r.coupon === "string" ? r.coupon.slice(0, 80) : null,
+    discount: Math.min(100, n(r.discount)),
+    tierName: typeof r.tierName === "string" ? r.tierName.slice(0, 30) : null,
   };
 }
 
@@ -162,7 +164,13 @@ export default function CustomerScreen() {
             {result.freeUsed ? "🎁" : result.coupon ? "🏷️" : result.earnedFree ? "🎉" : "✓"}
           </div>
           <div className="cr-name">{result.name || "Hoş geldin"}</div>
-          {result.coupon && <div className="cr-discount">{result.coupon}</div>}
+          {/* "kazandın" DEĞİL "indirimin var": seviyenin süregelen hakkı (Koordinat). */}
+          {result.discount > 0 && (
+            <div className="cr-discount">
+              {result.tierName ? `${result.tierName} • ` : ""}%{result.discount} indirimin var
+            </div>
+          )}
+          {result.coupon &&<div className="cr-discount">{result.coupon}</div>}
           <div className="cr-msg">
             {result.freeUsed
               ? "Bu kahve bizden ☕"

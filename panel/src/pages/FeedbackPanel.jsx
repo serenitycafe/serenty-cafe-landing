@@ -12,6 +12,16 @@
 // müşteriye uygulama içi bildirim + push gider). Okundu: feedback_mark_read.
 // Durum (open / answered / closed) ve atama doğrudan tablo güncellemesiyle
 // (grant: status, assigned_to, unread_staff).
+//
+// Koordinat'la eşitlik (migration 20261212100800_notifications_feedback_parity.sql):
+//   • ✉️ Yeni mesaj — panelden müşteriye konuşma başlat (feedback_admin_start;
+//     kind = 'admin', puansız). components/NewMessageModal.jsx
+//   • Konuşma silme (feedback_admin_delete_thread) ve tek mesaj silme
+//     (feedback_admin_delete_message).
+//   • Çevrimiçi / sohbette / yazıyor… göstergesi (lib/chatPresence.js — Supabase
+//     Realtime presence + broadcast; uygulamadaki src/lib/chatPresence.js ile aynı kanallar).
+//   • Açılış kartı: müşterinin puanı/konuları her zaman sohbetin başında durur
+//     (ilk yanıttan sonra kaybolmaz). Mesajlar 30 gün saklanır (feedback_purge_old).
 // -----------------------------------------------------------------------------
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +31,8 @@ import { fetchProfileNames } from "../lib/hooks";
 import { useCan } from "../lib/panelAccess";
 import { useToast } from "../components/Toast.jsx";
 import { refreshNavBadges } from "../lib/navBadges";
+import NewMessageModal from "../components/NewMessageModal.jsx";
+import { useChatPresence } from "../lib/chatPresence";
 
 // Uygulamadaki konu çipleri — serentycafe-app src/app/feedback.js TOPICS ile
 // AYNI metinler (sunucuya etiketin kendisi yazılır). Listede olmayan konu
@@ -36,7 +48,8 @@ const TOPIC_ICON = {
 };
 
 // Puan → rozet rengi: 1–2 şikayet, 3 nötr, 4–5 memnuniyet.
-const ratingMeta = (r) => {
+const ratingMeta = (r, kind) => {
+  if (kind === "admin") return { label: "Serenity'den mesaj", icon: "✉️", cls: "fb-type-suggestion" };
   const v = Number(r) || 0;
   return {
     label: `${v}/5 yaprak`,
@@ -48,7 +61,7 @@ const ratingMeta = (r) => {
 const STATUS_LABEL = { open: "Açık", answered: "Yanıtlandı", closed: "Çözüldü" };
 
 const THREAD_SELECT =
-  "id, user_id, rating, topics, wants_callback, status, unread_staff, unread_user, assigned_to, last_message_at, created_at";
+  "id, user_id, kind, rating, topics, wants_callback, status, unread_staff, unread_user, assigned_to, last_message_at, created_at";
 
 function fmt(ts) {
   if (!ts) return "";
@@ -80,7 +93,7 @@ function shortTime(ts) {
 
 // Konuşmanın mesajsız özeti (müşteri yalnız puan verip konu seçebilir).
 const ratingSummary = (t) =>
-  `${t.rating}/5 yaprak${t.topics?.length ? ` · ${t.topics.join(", ")}` : ""}`;
+  t.kind === "admin" ? "Serenity'den mesaj" : `${t.rating}/5 yaprak${t.topics?.length ? ` · ${t.topics.join(", ")}` : ""}`;
 
 // Mesaj uzunluğu: push bildiriminde uzun metin kırpılır (sunucu sınırı 2000).
 const MAX_REPLY = 750;
@@ -98,6 +111,8 @@ export default function FeedbackPanel() {
   const [messages, setMessages] = useState([]);
   const [msgLoading, setMsgLoading] = useState(false);
   const [draft, setDraft] = useState("");
+  // "Yeni mesaj" — dilediğin müşteriye sohbet başlat
+  const [composeOpen, setComposeOpen] = useState(false);
 
   const listRef = useRef(null);
   const endRef = useRef(null);
@@ -274,6 +289,7 @@ export default function FeedbackPanel() {
     if (!text || !activeId || !canEdit) return;
 
     setBusy(true);
+    live.stopTyping();
     try {
       await rpc(
         "feedback_admin_reply",
@@ -312,8 +328,44 @@ export default function FeedbackPanel() {
     toast.success(okText);
   }
 
+  async function remove(id) {
+    if (!window.confirm("Bu konuşmayı ve TÜM mesajlarını kalıcı olarak silmek istiyor musun?")) return;
+    setBusy(true);
+    try {
+      await rpc("feedback_admin_delete_thread", { p_thread: id }, { not_found: "Konuşma zaten silinmiş." });
+      setThreads((prev) => prev.filter((f) => f.id !== id));
+      if (activeId === id) setActiveId(null);
+      refreshNavBadges();
+      toast.success("Konuşma silindi");
+    } catch (e) {
+      toast.error("Silinemedi: " + errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMessage(m) {
+    if (!window.confirm("Bu mesaj sohbetten (müşterinin ekranından da) kalıcı olarak silinsin mi?")) return;
+    try {
+      await rpc("feedback_admin_delete_message", { p_id: m.id }, { not_found: "Mesaj zaten silinmiş." });
+      setMessages((prev) => prev.filter((x) => x.id !== m.id));
+      load();
+      toast.success("Mesaj silindi");
+    } catch (e) {
+      toast.error("Silinemedi: " + errText(e));
+    }
+  }
+
   // --- Türetilmiş veriler --------------------------------------------------
   const active = useMemo(() => threads.find((t) => t.id === activeId) || null, [threads, activeId]);
+
+  // Anlık durum: müşteri uygulamada mı, sohbette mi, yazıyor mu (lib/chatPresence)
+  const live = useChatPresence(active?.user_id || null, active?.id || null);
+  const liveStatus = live.typing
+    ? { cls: "typing", text: "yazıyor…" }
+    : live.online
+      ? { cls: "online", text: live.inChat ? "Çevrimiçi · sohbette" : "Çevrimiçi" }
+      : { cls: "offline", text: live.lastSeen ? `Son görülme: ${fmt(live.lastSeen)}` : "Çevrimdışı" };
 
   const authorName = (f) => names[f?.user_id]?.name?.trim() || "Müşteri";
   const memberCode = (f) => names[f?.user_id]?.member_code;
@@ -336,10 +388,29 @@ export default function FeedbackPanel() {
           <p className="page-sub">
             Her görüş, o müşteriye özel bir sohbettir. Yazdığın her mesaj
             müşteriye push + uygulama içi bildirim olarak gider; müşteri de aynı
-            sohbetten sana geri yazabilir.
+            sohbetten sana geri yazabilir. Mesajlar 30 gün saklanır, sonra
+            otomatik silinir.
           </p>
         </div>
+        {canEdit && (
+          <button className="btn-primary" onClick={() => setComposeOpen(true)}>
+            ✉️ Yeni mesaj
+          </button>
+        )}
       </div>
+
+      {composeOpen && (
+        <NewMessageModal
+          toast={toast}
+          onClose={() => setComposeOpen(false)}
+          onSent={async (threadId) => {
+            setComposeOpen(false);
+            await load();
+            setActiveId(threadId);
+            loadMessages(threadId);
+          }}
+        />
+      )}
 
       {/* İki bölme: konuşma listesi | sohbet. Telefonda liste ve sohbet
           sırayla gösterilir (bkz. styles.css fb-chat mobil kuralları). */}
@@ -352,7 +423,7 @@ export default function FeedbackPanel() {
             <div className="empty">Kayıt yok.</div>
           ) : (
             threads.map((f) => {
-              const meta = ratingMeta(f.rating);
+              const meta = ratingMeta(f.rating, f.kind);
               const unread = Number(f.unread_count) || 0;
               return (
                 <button
@@ -369,7 +440,7 @@ export default function FeedbackPanel() {
                     <span className="fb-thread-sub">
                       <span className={"fb-dot " + meta.cls} title={meta.label}>
                         {meta.icon}
-                        {f.rating}
+                        {f.kind === "admin" ? "" : f.rating}
                       </span>
                       {f.wants_callback && (
                         <span className="fb-dot" title="Aranmak istiyor">
@@ -407,21 +478,28 @@ export default function FeedbackPanel() {
                 <span className="fb-avatar">{initials(active)}</span>
                 <div className="fb-conv-who">
                   <b>{authorName(active)}</b>
+                  {/* Anlık durum (realtime): ● Çevrimiçi / yazıyor… / Son görülme */}
+                  <span className={"fb-live " + liveStatus.cls}>
+                    <i className="fb-live-dot" />
+                    {liveStatus.text}
+                  </span>
                   <span>
                     {memberCode(active) ? `#${memberCode(active)} · ` : ""}
                     {STATUS_LABEL[active.status] || active.status}
                     {assigneeLabel(active) ? ` · Atanan: ${assigneeLabel(active)}` : ""}
                   </span>
-                  <span>
-                    {active.topics?.length
-                      ? active.topics.map((t) => `${TOPIC_ICON[t] || "💬"} ${t}`).join("  ")
-                      : "Konu seçilmedi"}
-                    {active.wants_callback ? "  ·  📞 Aranmak istiyor" : ""}
-                  </span>
+                  {active.kind !== "admin" && (
+                    <span>
+                      {active.topics?.length
+                        ? active.topics.map((t) => `${TOPIC_ICON[t] || "💬"} ${t}`).join("  ")
+                        : "Konu seçilmedi"}
+                      {active.wants_callback ? "  ·  📞 Aranmak istiyor" : ""}
+                    </span>
+                  )}
                 </div>
                 <div className="fb-conv-actions">
-                  <span className={"fb-type " + ratingMeta(active.rating).cls}>
-                    {ratingMeta(active.rating).icon} {ratingMeta(active.rating).label}
+                  <span className={"fb-type " + ratingMeta(active.rating, active.kind).cls}>
+                    {ratingMeta(active.rating, active.kind).icon} {ratingMeta(active.rating, active.kind).label}
                   </span>
                   {canEdit && me && active.assigned_to !== me && (
                     <button
@@ -450,24 +528,37 @@ export default function FeedbackPanel() {
                         ✓ Çözüldü
                       </button>
                     ))}
+                  {canEdit && (
+                    <button className="mini-btn danger" disabled={busy} onClick={() => remove(active.id)}>
+                      🗑 Sil
+                    </button>
+                  )}
                 </div>
               </header>
 
               <div className="fb-msgs">
                 {msgLoading ? (
                   <div className="empty">Yükleniyor…</div>
-                ) : messages.length === 0 ? (
-                  // Müşteri yalnız puan verip konu seçmiş olabilir: açılışı göster.
-                  <div className="fb-msg user">
-                    <div className="fb-bubble">
-                      <p>
-                        {"🍃".repeat(Math.max(0, Math.min(5, Number(active.rating) || 0)))} {ratingSummary(active)}
-                        {active.wants_callback ? " · Aranmak istiyor" : ""}
-                      </p>
-                      <span className="fb-msg-time">{fmt(active.created_at)}</span>
-                    </div>
-                  </div>
                 ) : (
+                  <>
+                    {/* Açılış kartı: müşterinin puanı ve konuları HER ZAMAN sohbetin
+                        başında durur (Koordinat'taki "açılış mesajı kayboluyor"
+                        hatasının karşılığı — ilk yanıttan sonra da görünür). */}
+                    {active.kind !== "admin" && (
+                      <div className="fb-msg user">
+                        <div className="fb-bubble">
+                          <p>
+                            {"🍃".repeat(Math.max(0, Math.min(5, Number(active.rating) || 0)))} {ratingSummary(active)}
+                            {active.wants_callback ? " · Aranmak istiyor" : ""}
+                          </p>
+                          <span className="fb-msg-time">{fmt(active.created_at)}</span>
+                        </div>
+                      </div>
+                    )}
+                    {messages.length === 0 && active.kind === "admin" && <div className="empty">Henüz mesaj yok.</div>}
+                  </>
+                )}
+                {!msgLoading &&
                   messages.map((m) => (
                     <div key={m.id} className={"fb-msg " + (m.sender === "staff" ? "admin" : "user")}>
                       <div className="fb-bubble">
@@ -477,11 +568,23 @@ export default function FeedbackPanel() {
                           </span>
                         )}
                         <p>{m.body}</p>
-                        <span className="fb-msg-time">{fmt(m.created_at)}</span>
+                        <span className="fb-msg-time">
+                          {fmt(m.created_at)}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => removeMessage(m)}
+                              title="Mesajı sil"
+                              aria-label="Mesajı sil"
+                              style={{ marginLeft: 6, border: 0, background: "none", padding: 0, cursor: "pointer", color: "inherit", opacity: 0.6, font: "inherit" }}
+                            >
+                              🗑
+                            </button>
+                          )}
+                        </span>
                       </div>
                     </div>
-                  ))
-                )}
+                  ))}
                 <div ref={endRef} />
               </div>
 
@@ -492,7 +595,10 @@ export default function FeedbackPanel() {
                   maxLength={MAX_REPLY}
                   value={draft}
                   disabled={!canEdit || busy}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    live.onDraftChange(e.target.value);
+                  }}
                   onKeyDown={onDraftKey}
                   placeholder={canEdit ? `${authorName(active)} kullanıcısına yaz…` : "Yanıt vermek için düzenleme yetkisi gerekir."}
                 />

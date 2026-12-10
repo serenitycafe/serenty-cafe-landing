@@ -10,6 +10,10 @@ import VersionSettings from "./settings/VersionSettings.jsx";
 import SiteSettings from "./settings/SiteSettings.jsx";
 import AuditLog from "./settings/AuditLog.jsx";
 import AdvancedSettings from "./settings/AdvancedSettings.jsx";
+import SplashSettings from "./settings/SplashSettings.jsx";
+import FalSettings from "./settings/FalSettings.jsx";
+import CampaignSettings from "./settings/CampaignSettings.jsx";
+import StaffNoteSettings from "./settings/StaffNoteSettings.jsx";
 import "../styles/SettingsPanel.css";
 
 // Tema seçenekleri — "Görünüm" sekmesi. Tercih cihaza (localStorage) yazılır,
@@ -31,16 +35,23 @@ const THEME_OPTIONS = [
  * null = herkese açık). Düzenleme yetkisi her bölümün içinde ayrıca denetlenir
  * (can(…, true) / canEditSetting).
  *
- * Koordinat'taki "Açılış & Karşılama", "Fal & Görev", "Kampanya" (saatli) ve
- * "Hatırlatma" sekmeleri Serenity'de karşılığı olmadığı için yok.
+ * Sekme düzeni Koordinat ile aynı; Şirket & Site, Denetim Kaydı ve Gelişmiş Serenity eki.
  */
 const TAB_GROUPS = [
-  { key: "look", label: "Görünüm", subs: [{ key: "appearance", label: "Panel Teması", modules: null }] },
+  {
+    key: "look",
+    label: "Görünüm",
+    subs: [
+      { key: "appearance", label: "Panel Teması", modules: null },
+      { key: "splash", label: "Açılış & Karşılama", modules: ["settings"] },
+    ],
+  },
   {
     key: "fun",
-    label: "Oyun & Çark",
+    label: "Oyun & Fal",
     subs: [
       { key: "games", label: "Oyunlar", modules: ["games", "analytics"] },
+      { key: "fal", label: "Fal & Görev", modules: ["games", "settings"] },
       { key: "wheel", label: "Günün Çarkı", modules: ["wheel", "analytics"] },
     ],
   },
@@ -50,10 +61,11 @@ const TAB_GROUPS = [
     subs: [
       { key: "loyalty", label: "Sadakat", modules: ["loyalty", "settings"] },
       { key: "birthday", label: "Doğum Günü", modules: ["loyalty", "settings"] },
+      { key: "campaign", label: "Kampanya", modules: ["loyalty", "settings"] },
     ],
   },
+  { key: "kasa", label: "Hatırlatma", subs: [{ key: "staff_note", label: "Hatırlatma Notu", modules: ["settings", "qr"] }] },
   { key: "version", label: "Sürüm", subs: [{ key: "version", label: "Sürüm", modules: ["settings"] }] },
-  { key: "site", label: "Şirket & Site", subs: [{ key: "site", label: "Şirket & Site", modules: ["content", "settings"] }] },
   // Panel hesapları + modül yetkileri — yalnız yöneticiye görünür
   // (personel kendine/başkasına yetki veremez; sunucu da reddeder).
   {
@@ -62,6 +74,8 @@ const TAB_GROUPS = [
     adminOnly: true,
     subs: [{ key: "panel_users", label: "Panel Kullanıcıları", modules: null }],
   },
+  // Serenity ek sekmeleri
+  { key: "site", label: "Şirket & Site", subs: [{ key: "site", label: "Şirket & Site", modules: ["content", "settings"] }] },
   { key: "audit", label: "Denetim Kaydı", subs: [{ key: "audit", label: "Denetim Kaydı", modules: ["audit"] }] },
   { key: "advanced", label: "Gelişmiş", subs: [{ key: "advanced", label: "Gelişmiş", modules: ["settings"] }] },
 ];
@@ -108,7 +122,7 @@ export default function SettingsPanel() {
       <div className="page-head">
         <div>
           <h1>Uygulama Ayarları</h1>
-          <p className="page-sub">Uygulamanın oyun, çark, sadakat, sürüm ve site ayarlarını yönet.</p>
+          <p className="page-sub">Profil sayfasındaki menü öğelerini ve başlık metinlerini yönet.</p>
         </div>
       </div>
 
@@ -182,13 +196,21 @@ export default function SettingsPanel() {
         </section>
       )}
 
-      {/* ============ OYUN & ÇARK ============ */}
+      {/* ============ AÇILIŞ & KARŞILAMA ============ */}
+      {tab === "splash" && <SplashSettings />}
+
+      {/* ============ OYUN & FAL ============ */}
       {tab === "games" && <GamesSettings />}
+      {tab === "fal" && <FalSettings />}
       {tab === "wheel" && <WheelSettings />}
 
       {/* ============ SADAKAT ============ */}
       {tab === "loyalty" && <LoyaltySection />}
       {tab === "birthday" && <BirthdaySection />}
+      {tab === "campaign" && <CampaignSettings />}
+
+      {/* ============ HATIRLATMA NOTU ============ */}
+      {tab === "staff_note" && <StaffNoteSettings />}
 
       {/* ============ SÜRÜM (zorunlu güncelleme) ============ */}
       {tab === "version" && <VersionSettings />}

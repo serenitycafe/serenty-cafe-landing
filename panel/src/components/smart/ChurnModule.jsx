@@ -1,8 +1,9 @@
 // =============================================================================
 // Müşteri Kaybı Tahmini (Churn) — risk puanları + "Seni özledik" kampanyası
 // =============================================================================
-// Puanlama her gece (03:30) sunucuda: churn_recompute (supabase/akilli_moduller.sql).
-// Kampanya: ai-campaigns Edge Function'ı — AI yalnız METİN yazar (kişi sayısı +
+// Puanlama her gece (03:30 TR) sunucuda: churn_recompute (serentycafe-app/supabase/migrations/
+// 20261212100200_smart_modules.sql). Kampanyalar smart_campaigns tablosunda.
+// Kampanya: smart-ai Edge Function'ı — AI yalnız METİN yazar (kişi sayısı +
 // segment açıklamasıyla); alıcıları SQL seçer ("churn_risk" segmenti), gönderim
 // ve hediye panelde onayla, atomik (campaign_execute). Mevcut AI Kampanyalar
 // editörü (Analiz sayfası) aynen kullanılır.
@@ -10,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { useToast } from "../Toast.jsx";
-import { CampaignEditor } from "../AiCampaigns.jsx";
+import { CampaignEditor } from "./CampaignEditor.jsx";
 import { NumberField, SaveBar, Toggle, fmtNum, fmtWhen } from "./common.jsx";
 import { callFn } from "./useModuleSetting.js";
 import { Ghost, Phone, PreviewLayout, PreviewNote, PushNotice, SectionTitle, WelcomeBack } from "./PhonePreview.jsx";
@@ -33,11 +34,11 @@ function ChurnPreview({ v, campaign }) {
       </div>
       {screen === "home" ? (
         <Phone screen="home" caption={v.welcome_card ? "Hediyeyi alan müşteri bu kartı, gelene kadar anasayfasında görür." : "“Seni özledik!” kartı kapalı — müşteri yalnız bildirimi görür."}>
-          <Ghost h={34} label="Damga kartı" />
+          <Ghost h={34} label="Yaprak kartı" />
           {v.welcome_card ? <WelcomeBack rewardType={type === "none" ? null : type} amount={amount} expires={type === "none" ? null : exp} highlight /> : <Ghost h={64} label="(kart kapalı)" />}
           <SectionTitle tr="Sana Özel Fırsatlar" en="Offers for you" />
           <Ghost h={150} label="Kartlar" />
-          <Ghost h={110} label="Koordinat'tan" />
+          <Ghost h={110} label="Serenity'den" />
         </Phone>
       ) : (
         <>
@@ -51,7 +52,7 @@ function ChurnPreview({ v, campaign }) {
           <Phone screen="lock" langToggle={false} caption={cur ? "Son kampanyanın AI metni (düzenlemek için kampanyayı aç)." : "Örnek metin — “Kampanya oluştur” ile AI gerçek metni yazar."}>
             <PushNotice
               title={cur?.title || "Seni özledik ☕"}
-              body={cur?.message || (type === "free_coffee" ? "Hesabına bir bedava kahve bıraktık, seni bekliyor!" : type === "stamps" ? "Kartına hediye damga ekledik — bir kahveye ne dersin?" : type === "discount" ? `Sana özel %${amount} indirim seni bekliyor.` : "Bir süredir görüşemedik, kahven hazır!")}
+              body={cur?.message || (type === "free_coffee" ? "Hesabına bir ücretsiz kahve bıraktık, seni bekliyor!" : type === "stamps" ? "Kartına hediye yaprak ekledik — bir kahveye ne dersin?" : type === "discount" ? `Sana özel %${amount} indirim seni bekliyor.` : "Bir süredir görüşemedik, kahven hazır!")}
             />
           </Phone>
         </>
@@ -61,9 +62,9 @@ function ChurnPreview({ v, campaign }) {
 }
 
 const REWARDS = [
-  { key: "discount", label: "İndirim", min: 5, max: 50, unit: "%", hint: "Kasada tek kullanımlık" },
-  { key: "free_coffee", label: "Bedava kahve", min: 1, max: 3, unit: "adet", hint: "Hemen tanımlanır" },
-  { key: "stamps", label: "Damga", min: 1, max: 5, unit: "damga", hint: "Hemen karta eklenir" },
+  { key: "discount", label: "İndirim", min: 5, max: 50, unit: "%", hint: "Kupon · kasada tek kullanımlık" },
+  { key: "free_coffee", label: "Ücretsiz kahve", min: 1, max: 3, unit: "adet", hint: "Hemen tanımlanır" },
+  { key: "stamps", label: "Yaprak", min: 1, max: 5, unit: "yaprak", hint: "Hemen karta eklenir" },
   { key: "none", label: "Hediyesiz", min: 0, max: 0, unit: "", hint: "Yalnız bildirim" },
 ];
 const STATUS = { draft: ["Taslak", "warn"], sending: ["Gönderiliyor", "warn"], sent: ["Gönderildi", "ok"], cancelled: ["İptal", ""] };
@@ -71,8 +72,8 @@ const STATUS = { draft: ["Taslak", "warn"], sending: ["Gönderiliyor", "warn"], 
 function rewardText(c) {
   switch (c.reward_type) {
     case "discount": return `%${c.reward_amount} indirim · ${c.reward_valid_days} gün`;
-    case "free_coffee": return `${c.reward_amount} bedava kahve`;
-    case "stamps": return `${c.reward_amount} damga`;
+    case "free_coffee": return `${c.reward_amount} ücretsiz kahve`;
+    case "stamps": return `${c.reward_amount} yaprak`;
     default: return "Hediyesiz";
   }
 }
@@ -93,7 +94,7 @@ export default function ChurnModule({ setting }) {
   const load = useCallback(async () => {
     const [o, cat] = await Promise.all([
       supabase.rpc("churn_overview", { p_limit: 100 }),
-      supabase.rpc("campaign_segment_catalog"),
+      supabase.rpc("smart_segment_catalog"),
     ]);
     if (o.error) {
       if (/Yetkisiz/.test(o.error.message)) setDenied(true);
@@ -128,8 +129,8 @@ export default function ChurnModule({ setting }) {
     if (setting.dirty) return toast.error("Önce ayarları kaydet.");
     setBusy("draft");
     try {
-      const r = await callFn("ai-campaigns", {
-        action: "draft",
+      const r = await callFn("smart-ai", {
+        action: "campaign_draft",
         name: "Seni özledik",
         segment: "churn_risk",
         segment_params: { min_score: v.risk_threshold },
@@ -148,7 +149,7 @@ export default function ChurnModule({ setting }) {
   };
 
   const openCampaign = async (id) => {
-    const { data, error } = await supabase.from("campaigns").select("*").eq("id", id).single();
+    const { data, error } = await supabase.from("smart_campaigns").select("*").eq("id", id).single();
     if (error) return toast.error(error.message);
     setEditing(data);
   };
@@ -161,7 +162,7 @@ export default function ChurnModule({ setting }) {
   useEffect(() => {
     if (!pvId) return setPvCampaign(null);
     let live = true;
-    supabase.from("campaigns").select("variants, reward_type, reward_amount, reward_valid_days").eq("id", pvId).maybeSingle()
+    supabase.from("smart_campaigns").select("variants, reward_type, reward_amount, reward_valid_days").eq("id", pvId).maybeSingle()
       .then(({ data }) => live && setPvCampaign(data || null));
     return () => {
       live = false;

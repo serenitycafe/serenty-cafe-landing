@@ -2,12 +2,14 @@
 // İçerik Takvimi — Google Takvim benzeri: ay / hafta / gün + sağda önizleme
 // =============================================================================
 // Takvim TEK EKRANDA her zamanlanmış şeyi gösterir ve ekler. Her tür kendi
-// doğal yerinde saklanır (ilgili sayfalarda da görünür):
-//   🔔 Bildirim / duyuru → scheduled_notifications (send-notification)
-//   🖼️ Açılış ekranı     → content_calendar_events (content_calendar_event_save)
-//   🎯 Anasayfa kartı    → home_content.carousel öğesi (content_schedule_save)
-//   📰 Afiş              → home_content.posters öğesi
-//   📝 Blog yazısı       → blog_posts.published_at / unpublish_at
+// doğal yerinde saklanır (ilgili sayfalarda da görünür) — Serenity karşılıkları:
+//   🔔 Bildirim / duyuru → notifications (status 'scheduled') ya da tekrarlıysa
+//                          content_notification_series (content_calendar_notification_save)
+//   🖼️ Açılış ekranı     → content_calendar_events (content_calendar_event_save) → smart.splash_live
+//   🎯 Anasayfa kartı    → offers ("Fırsatlar") + content_schedule (content_calendar_item_save)
+//   📰 Afiş              → stories ("Serenity'den") + content_schedule
+//   📝 Journal yazısı    → posts.published_at + content_schedule (kaldırma zamanı)
+// (supabase/migrations/20261212100200_smart_modules.sql)
 // Tekrar: tek sefer · her gün · her hafta · her ay · her yıl (+ bitiş tarihi).
 // Okuma: content_calendar_range(from, to) — tekrarlar sunucuda açılır.
 // Saatler tarayıcının yerel saati (panel Türkiye'de = Europe/Istanbul).
@@ -36,9 +38,9 @@ import {
 const KINDS = {
   notification: { ic: "🔔", label: "Bildirim / Duyuru", short: "Bildirim", desc: "Belirlediğin anda herkesin telefonuna bildirim gider.", window: false, repeat: true },
   splash: { ic: "🖼️", label: "Açılış ekranı", short: "Açılış", desc: "Uygulama açılırken görünen görsel, seçtiğin süre boyunca değişir.", window: true, needEnd: true, repeat: true },
-  carousel: { ic: "🎯", label: "Anasayfa kartı", short: "Kart", desc: "“Sana Özel Fırsatlar”a görselli kart; süre bitince kendiliğinden kalkar.", window: true, repeat: true },
-  posters: { ic: "📰", label: "Afiş", short: "Afiş", desc: "“Koordinat'tan” şeridine afiş; süre bitince kendiliğinden kalkar.", window: true, repeat: true },
-  blog: { ic: "📝", label: "Blog yazısı", short: "Blog", desc: "Hazır bir yazıyı seçtiğin anda yayınla (istersen sonra kaldır).", window: true, repeat: false },
+  carousel: { ic: "🎯", label: "Anasayfa kartı", short: "Kart", desc: "“Fırsatlar”a görselli kart; süre bitince kendiliğinden kalkar.", window: true, repeat: true },
+  posters: { ic: "📰", label: "Afiş", short: "Afiş", desc: "“Serenity'den” şeridine hikâye kartı; süre bitince kendiliğinden kalkar.", window: true, repeat: true },
+  blog: { ic: "📝", label: "Journal yazısı", short: "Journal", desc: "Hazır bir yazıyı seçtiğin anda yayınla (istersen sonra kaldır).", window: true, repeat: false },
 };
 const EXTRA = {
   products: { ic: "☕", label: "Ürün", short: "Ürün" },
@@ -350,14 +352,14 @@ function NotifPreview({ data, when }) {
 
 function HomeItemPreview({ kind, item }) {
   const lang = usePreviewLang();
-  const detail = kind === "posters" ? { ...item, text: item.body, text_en: item.body_en, subtitle: "" } : item;
+  const detail = kind === "posters" ? { ...item, text: item.post_title || "", subtitle: item.subtitle } : item;
   const hasDetail = !!(loc(item, "title", lang) || loc(detail, "text", lang));
   return (
     <>
-      {kind === "posters" ? <Ghost h={90} label="Sana Özel Fırsatlar" /> : null}
-      <SectionTitle tr={kind === "posters" ? "Koordinat'tan" : "Sana Özel Fırsatlar"} en={kind === "posters" ? "From Koordinat" : "Offers for you"} />
+      {kind === "posters" ? <Ghost h={90} label="Fırsatlar" /> : null}
+      <SectionTitle tr={kind === "posters" ? "Serenity'den" : "Fırsatlar"} en={kind === "posters" ? "From Serenity" : "Offers"} />
       <CarouselCard item={item} highlight />
-      {kind === "carousel" ? <Ghost h={70} label="Koordinat'tan" /> : null}
+      {kind === "carousel" ? <Ghost h={70} label="Serenity'den" /> : null}
       {hasDetail ? (
         <>
           <div className="cal-pv-sep">{lang === "en" ? "Tapping opens" : "Dokununca açılan sayfa"}</div>
@@ -388,10 +390,10 @@ function EditorPreview({ ed }) {
   }
   if (kind === "blog") {
     return (
-      <Phone caption="Anasayfadaki “Koordinat Blog” şeridi ve Blog listesi.">
-        <Ghost h={110} label="Sana Özel Fırsatlar" />
-        <SectionTitle tr="Koordinat Blog" en="Koordinat Blog" />
-        {data.post ? <BlogCard title={data.post.title} excerpt={data.post.excerpt} cover={data.post.cover_image} highlight /> : <Ghost h={92} label="Yazı seç" />}
+      <Phone caption="Anasayfadaki “Serenity Journal” şeridi ve Journal listesi.">
+        <Ghost h={110} label="Fırsatlar" />
+        <SectionTitle tr="Serenity Journal" en="Serenity Journal" />
+        {data.post ? <BlogCard title={data.post.title} excerpt={data.post.excerpt} cover={data.post.image_url} highlight /> : <Ghost h={92} label="Yazı seç" />}
       </Phone>
     );
   }
@@ -416,12 +418,12 @@ function TodayPreview({ events, live }) {
         ))}
       </div>
       {tab === "home" ? (
-        <Phone caption="Şu an anasayfadaki kartlar ve afişler (yayındakiler).">
-          <SectionTitle tr="Sana Özel Fırsatlar" en="Offers for you" />
+        <Phone caption="Şu an anasayfadaki fırsat kartları ve hikâyeler (yayındakiler).">
+          <SectionTitle tr="Fırsatlar" en="Offers" />
           {live?.carousel?.length ? (
             <div className="pv-hscroll">{live.carousel.map((it) => <CarouselCard key={it.id} item={it} />)}</div>
           ) : <Ghost h={120} label="Kişisel/statik kart yok" />}
-          <SectionTitle tr="Koordinat'tan" en="From Koordinat" />
+          <SectionTitle tr="Serenity'den" en="From Serenity" />
           {live?.posters?.length ? (
             <div className="pv-hscroll">{live.posters.map((it) => <CarouselCard key={it.id} item={it} />)}</div>
           ) : <Ghost h={120} label="Afiş yok" />}
@@ -435,7 +437,7 @@ function TodayPreview({ events, live }) {
       {tab === "push" ? (
         <Phone screen="lock" caption={todays.length ? "Bugün gidecek / giden bildirimler." : "Bugün bildirim yok."}>
           {todays.map((e, i) => (
-            <PushNotice key={i} title={e.title} body={e.plan?.payload?.message || e.message} when={fmtTime(new Date(e.start))} />
+            <PushNotice key={i} title={e.title} body={e.plan?.payload?.body || e.message} when={fmtTime(new Date(e.start))} />
           ))}
         </Phone>
       ) : null}
@@ -646,24 +648,25 @@ function Editor({ ed, setEd, onClose, onSaved, blogPosts }) {
     const q = {
       notification: ed.data.recurrence ? "Tekrarlayan bildirim planı sonlandırılsın mı? (Gönderilmişler geçmişte kalır)" : "Zamanlanmış bildirim iptal edilsin mi?",
       splash: "Açılış ekranı etkinliği silinsin mi? Şu an yayındaysa eski açılış ekranı hemen geri gelir.",
-      carousel: "Bu kart anasayfa içeriğinden TAMAMEN silinsin mi?",
-      posters: "Bu afiş anasayfa içeriğinden TAMAMEN silinsin mi?",
-      blog: "Yazı yayından alınıp taslağa çevrilsin mi? (Yazı silinmez)",
+      carousel: "Bu fırsat kartı TAMAMEN silinsin mi? (İçerik › Fırsatlar'dan da kalkar)",
+      posters: "Bu hikâye kartı TAMAMEN silinsin mi? (İçerik › Hikâyeler'den de kalkar)",
+      blog: "Yazı yayından alınıp pasife çevrilsin mi? (Yazı silinmez)",
     }[kind];
     if (!window.confirm(q)) return;
     setBusy(true);
     try {
       if (kind === "notification") {
-        const { error } = await supabase.from("scheduled_notifications").update({ status: "cancelled" }).eq("id", ed.id).in("status", ["pending", "paused", "failed"]);
+        const { error } = await supabase.rpc("content_calendar_notification_cancel", ed.isSeries ? { p_id: null, p_series: ed.id } : { p_id: ed.id, p_series: null });
         if (error) throw error;
       } else if (kind === "splash") {
         const { error } = await supabase.rpc("content_calendar_event_delete", { p_id: ed.id });
         if (error) throw error;
       } else if (kind === "blog") {
-        const { error } = await supabase.from("blog_posts").update({ is_published: false }).eq("id", data.post_id);
+        const { error } = await supabase.rpc("content_calendar_post_unpublish", { p_post: data.post_id });
         if (error) throw error;
       } else {
-        await mutateSection(kind, (list) => list.filter((x) => x.id !== data.id));
+        const { error } = await supabase.rpc("content_calendar_item_delete", { p_kind: kind, p_id: data.id });
+        if (error) throw error;
       }
       toast.success("Kaldırıldı");
       onSaved();
@@ -707,14 +710,14 @@ function Editor({ ed, setEd, onClose, onSaved, blogPosts }) {
               </p>
               <EnToggle>
                 <Field label="Başlık (EN)"><input value={data.title_en || ""} maxLength={65} onChange={(e) => setData({ title_en: e.target.value })} /></Field>
-                <Field label="Mesaj (EN)" hint="İngilizce push ancak başlık VE mesaj birlikte doluysa gider."><textarea rows={2} value={data.message_en || ""} maxLength={240} onChange={(e) => setData({ message_en: e.target.value })} /></Field>
+                <Field label="Mesaj (EN)" hint="İngilizce push ancak başlık VE mesaj birlikte doluysa gider (yalnız tekrarlayan planlarda; tek seferlik bildirim herkese Türkçe gider)."><textarea rows={2} value={data.message_en || ""} maxLength={240} onChange={(e) => setData({ message_en: e.target.value })} /></Field>
               </EnToggle>
             </>
           ) : null}
 
           {kind === "splash" ? (
             <>
-              <ImagePick value={data.image_url} onChange={(v) => setData({ image_url: v })} folder="splash" aspect="9 / 16" label="Açılış görseli *" />
+              <ImagePick value={data.image_url} onChange={(v) => setData({ image_url: v })} folder="home" aspect="9 / 16" label="Açılış görseli *" />
               <div className="cal-when-row">
                 <Field label="Zemin rengi">
                   <input type="color" value={data.background_color || "#FFFFFF"} onChange={(e) => setData({ background_color: e.target.value.toUpperCase() })} style={{ height: 40, padding: 2 }} />
@@ -730,33 +733,40 @@ function Editor({ ed, setEd, onClose, onSaved, blogPosts }) {
 
           {kind === "carousel" || kind === "posters" ? (
             <>
-              <ImagePick value={data.image} onChange={(v) => setData({ image: v })} folder="home" label="Görsel * (16:9 — kartın kendisi)" />
-              <Field label="Başlık" hint="Boşsa kart yalnız görseldir; doluysa dokununca detay açılır."><input value={data.title || ""} onChange={(e) => setData({ title: e.target.value })} /></Field>
+              <ImagePick value={data.image} onChange={(v) => setData({ image: v })} folder={kind === "carousel" ? "offers" : "stories"} label="Görsel * (16:9 — kartın kendisi)" />
+              {/* Serenity: offers/stories tek dillidir (EN alanı yok); başlık zorunlu. */}
+              <Field label="Başlık *"><input value={data.title || ""} maxLength={kind === "carousel" ? 80 : 60} onChange={(e) => setData({ title: e.target.value })} /></Field>
               {kind === "carousel" ? (
                 <>
-                  <Field label="Rozet"><input value={data.subtitle || ""} onChange={(e) => setData({ subtitle: e.target.value })} placeholder="%20 indirim" /></Field>
-                  <Field label="Detay metni"><textarea rows={3} value={data.text || ""} onChange={(e) => setData({ text: e.target.value })} /></Field>
+                  <Field label="Rozet"><input value={data.subtitle || ""} maxLength={48} onChange={(e) => setData({ subtitle: e.target.value })} placeholder="%20 indirim" /></Field>
+                  <Field label="Detay metni"><textarea rows={3} value={data.text || ""} maxLength={120} onChange={(e) => setData({ text: e.target.value })} /></Field>
                 </>
               ) : (
-                <Field label="Detay metni"><textarea rows={3} value={data.body || ""} onChange={(e) => setData({ body: e.target.value })} /></Field>
+                <>
+                  <Field label="Üst etiket"><input value={data.subtitle || ""} maxLength={30} onChange={(e) => setData({ subtitle: e.target.value })} placeholder="Yeni" /></Field>
+                  <Field label="Dokununca açılan Journal yazısı" hint="Boşsa hikâye kartı yalnız görseldir.">
+                    <select
+                      className="filter-select"
+                      value={data.post_id || ""}
+                      onChange={(e) => {
+                        const p = blogPosts.find((x) => x.id === e.target.value);
+                        setData({ post_id: e.target.value, post_title: p?.title || "" });
+                      }}
+                    >
+                      <option value="">— Yazı yok —</option>
+                      {blogPosts.map((p) => (
+                        <option key={p.id} value={p.id}>{p.title}</option>
+                      ))}
+                    </select>
+                  </Field>
+                </>
               )}
-              <EnToggle>
-                <Field label="Başlık (EN)"><input value={data.title_en || ""} onChange={(e) => setData({ title_en: e.target.value })} /></Field>
-                {kind === "carousel" ? (
-                  <>
-                    <Field label="Rozet (EN)"><input value={data.subtitle_en || ""} onChange={(e) => setData({ subtitle_en: e.target.value })} /></Field>
-                    <Field label="Detay metni (EN)"><textarea rows={2} value={data.text_en || ""} onChange={(e) => setData({ text_en: e.target.value })} /></Field>
-                  </>
-                ) : (
-                  <Field label="Detay metni (EN)"><textarea rows={2} value={data.body_en || ""} onChange={(e) => setData({ body_en: e.target.value })} /></Field>
-                )}
-              </EnToggle>
             </>
           ) : null}
 
           {kind === "blog" ? (
             <>
-              <Field label="Yazı *" hint="Önce Blog sayfasında yazıyı hazırla (taslak olarak kaydet), sonra burada yayın zamanını seç.">
+              <Field label="Yazı *" hint="Önce İçerik › Journal'da yazıyı hazırla (pasif olarak kaydet), sonra burada yayın zamanını seç.">
                 <select
                   className="filter-select"
                   value={data.post_id || ""}
@@ -768,12 +778,12 @@ function Editor({ ed, setEd, onClose, onSaved, blogPosts }) {
                   <option value="">— Yazı seç —</option>
                   {blogPosts.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.title} · {p.is_published ? (p.published_at && Date.parse(p.published_at) > Date.now() ? "zamanlı" : "yayında") : "taslak"}
+                      {p.title} · {p.is_active ? (p.published_at && Date.parse(p.published_at) > Date.now() ? "zamanlı" : "yayında") : "taslak"}
                     </option>
                   ))}
                 </select>
               </Field>
-              <Link to="/icerik?tab=blog" className="field-hint">+ Yeni yazı yaz (Blog sayfası) →</Link>
+              <Link to="/icerik?tab=journal" className="field-hint">+ Yeni yazı yaz (Journal sekmesi) →</Link>
             </>
           ) : null}
 
@@ -798,19 +808,10 @@ function Editor({ ed, setEd, onClose, onSaved, blogPosts }) {
 }
 
 // ------------------------------------------------------------- kaydetme
-async function invokeSend(body) {
-  const { data, error } = await supabase.functions.invoke("send-notification", { body });
-  if (error) {
-    let msg = error.message || "Bildirim kaydedilemedi";
-    try {
-      const j = await error.context?.json?.();
-      if (j?.error) msg = j.error;
-    } catch {
-      /* yut */
-    }
-    throw new Error(msg);
-  }
-  if (data?.error) throw new Error(data.error);
+// Serenity: her tür kendi RPC'siyle (yetki + doğrulama sunucuda, _need()).
+async function rpc(name, args) {
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) throw new Error(error.message);
   return data;
 }
 
@@ -827,21 +828,20 @@ async function saveNotification(ed) {
     if (when.until) recurrence.until = when.until;
     if (ed.data.recurrence?.count) recurrence.count = ed.data.recurrence.count;
   }
-  const p = ed.data.payload || {};
-  await invokeSend({
-    // Bildirim Gönder'de kurulmuş planın diğer alanları (segment, hedef ekran,
-    // uygulama içi kayıt) korunur; takvim yalnız metin/görsel/zamanı değiştirir.
-    ...p,
-    type: p.type || "announcement",
-    title: data.title.trim(),
-    message: data.message.trim(),
-    image: data.image || undefined,
-    title_en: data.title_en?.trim() || undefined,
-    message_en: data.message_en?.trim() || undefined,
-    segment: p.segment || "all",
-    sendAt: recurrence ? undefined : start.toISOString(),
-    recurrence: recurrence || undefined,
-    scheduleId: ed.isNew ? undefined : ed.id,
+  // Tek seferlik: notifications satırı (Bildirim Gönder'de kurulmuş hedef kitle korunur).
+  // Tekrarlı: content_notification_series (sıradaki tur ~10 dk önce zamanlanmış bildirime döner).
+  await rpc("content_calendar_notification_save", {
+    p: {
+      id: ed.isNew || ed.isSeries ? null : ed.id,
+      series_id: !ed.isNew && ed.isSeries ? ed.id : null,
+      title: data.title.trim(),
+      body: data.message.trim(),
+      image_url: data.image || null,
+      title_en: data.title_en?.trim() || null,
+      body_en: data.message_en?.trim() || null,
+      send_at: recurrence ? null : start.toISOString(),
+      recurrence,
+    },
   });
 }
 
@@ -862,51 +862,48 @@ async function saveSplash(ed) {
   if (error) throw error;
 }
 
-async function mutateSection(section, fn) {
-  const { data: items, error } = await supabase.rpc("content_schedule_items", { p_section: section });
-  if (error) throw error;
-  const clean = (Array.isArray(items) ? items : []).map(({ _order, ...rest }) => rest);
-  const { error: e2 } = await supabase.rpc("content_schedule_save", { p_section: section, p_items: fn(clean) });
-  if (e2) throw e2;
-}
+// Editör verisi (Koordinat biçimi: image / subtitle / text) ↔ Serenity offers / stories satırı.
+const fromRow = (it) => ({ id: it.id, image: it.image_url || "", title: it.title || "", subtitle: it.eyebrow || "", text: it.text || "", post_id: it.post_id || "", highlight: !!it.highlight });
 
 async function saveHomeItem(ed) {
   const { kind, data, when } = ed;
   if (!data.image) throw new Error("Görsel zorunlu");
-  const item = { ...data };
-  item.publish_at = combine(when.date, when.time).toISOString();
-  if (when.hasEnd) item.unpublish_at = combine(when.endDate, when.endTime).toISOString();
-  else delete item.unpublish_at;
-  if (when.repeat !== "none") item.repeat = when.until ? { freq: when.repeat, until: when.until } : { freq: when.repeat };
-  else delete item.repeat;
-  for (const k of Object.keys(item)) if (item[k] === "" && k.endsWith("_en")) delete item[k];
-  await mutateSection(kind, (list) =>
-    list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [item, ...list],
-  );
+  if (!data.title?.trim()) throw new Error("Başlık zorunlu");
+  await rpc("content_calendar_item_save", {
+    p: {
+      kind,
+      id: ed.isNew ? null : data.id,
+      data: {
+        image_url: data.image,
+        title: data.title.trim(),
+        eyebrow: data.subtitle?.trim() || null,
+        text: kind === "carousel" ? data.text?.trim() || "" : undefined,
+        post_id: kind === "posters" ? data.post_id || null : undefined,
+        highlight: kind === "carousel" ? !!data.highlight : undefined,
+      },
+      starts_at: combine(when.date, when.time).toISOString(),
+      ends_at: when.hasEnd ? combine(when.endDate, when.endTime).toISOString() : null,
+      repeat: when.repeat !== "none" ? (when.until ? { freq: when.repeat, until: when.until } : { freq: when.repeat }) : null,
+    },
+  });
 }
 
 async function saveBlog(ed) {
   const { data, when } = ed;
   if (!data.post_id) throw new Error("Bir yazı seç");
-  const { error } = await supabase
-    .from("blog_posts")
-    .update({
-      is_published: true,
-      published_at: combine(when.date, when.time).toISOString(),
-      unpublish_at: when.hasEnd ? combine(when.endDate, when.endTime).toISOString() : null,
-    })
-    .eq("id", data.post_id);
-  if (error) throw error;
+  await rpc("content_calendar_post_schedule", {
+    p_post: data.post_id,
+    p_publish: combine(when.date, when.time).toISOString(),
+    p_unpublish: when.hasEnd ? combine(when.endDate, when.endTime).toISOString() : null,
+  });
 }
-
-const newId = () => (crypto?.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`).slice(0, 18);
 
 function newEditor(kind, at) {
   const data =
     kind === "notification" ? { title: "", message: "" }
       : kind === "splash" ? { image_url: "", background_color: "#FFFFFF", duration_ms: 5000, title: "" }
-        : kind === "carousel" ? { id: newId(), image: "", title: "", subtitle: "", text: "", gradient: ["#732E00", "#D95600"] }
-          : kind === "posters" ? { id: newId(), image: "", title: "", body: "" }
+        : kind === "carousel" ? { id: null, image: "", title: "", subtitle: "", text: "" }
+          : kind === "posters" ? { id: null, image: "", title: "", subtitle: "", post_id: "" }
             : { post_id: "", post: null };
   return { kind, isNew: true, data, when: emptyWhen(at, kind) };
 }
@@ -939,13 +936,19 @@ export default function ContentCalendarModule() {
     setEvents(Array.isArray(data) ? data : []);
   }, [from, to]);
 
+  // Şu an yayında olanlar: aktif + penceresi açık fırsatlar, aktif hikâyeler; açılış ekranı
+  // takvim etkinliği varsa smart.splash_live, yoksa Ayarlar › Açılış (splash).
   const loadLive = useCallback(async () => {
-    const [{ data: hc }, { data: sp }] = await Promise.all([
-      supabase.from("home_content").select("section, items").in("section", ["carousel", "posters"]),
-      supabase.from("app_settings").select("value").eq("section", "splash").maybeSingle(),
-    ]);
-    const m = Object.fromEntries((hc || []).map((r) => [r.section, Array.isArray(r.items) ? r.items : []]));
-    setLive({ carousel: m.carousel || [], posters: m.posters || [], splash: sp?.value || null });
+    const now = new Date().toISOString();
+    const offersQ = supabase.from("offers").select("id, title, eyebrow, text, image_url, highlight")
+      .eq("is_active", true).or(`starts_at.is.null,starts_at.lte.${now}`).or(`ends_at.is.null,ends_at.gt.${now}`)
+      .order("sort").limit(20);
+    const storiesQ = supabase.from("stories").select("id, title, eyebrow, image_url, post_id").eq("is_active", true).order("sort").limit(20);
+    const splashQ = supabase.from("app_settings").select("key, value").in("key", ["smart.splash_live", "splash.config"]);
+    const [{ data: of }, { data: st }, { data: sp }] = await Promise.all([offersQ, storiesQ, splashQ]);
+    const sv = (k) => (sp || []).find((r) => r.key === k)?.value || null;
+    const splash = sv("smart.splash_live") || sv("splash.config");
+    setLive({ carousel: (of || []).map(fromRow), posters: (st || []).map(fromRow), splash });
   }, []);
 
   useEffect(() => {
@@ -957,14 +960,14 @@ export default function ContentCalendarModule() {
 
   const loadBlog = useCallback(async () => {
     const { data } = await supabase
-      .from("blog_posts")
-      .select("id, title, excerpt, cover_image, is_published, published_at, unpublish_at")
+      .from("posts")
+      .select("id, title, excerpt, image_url, is_active, published_at")
       .order("updated_at", { ascending: false })
       .limit(100);
     setBlogPosts(data || []);
   }, []);
   useEffect(() => {
-    if (ed?.kind === "blog") loadBlog();
+    if (ed?.kind === "blog" || ed?.kind === "posters") loadBlog();
   }, [ed?.kind, loadBlog]);
 
   const visible = useMemo(() => (events || []).filter((e) => !hidden.has(e.kind === "notification" ? "notification" : e.kind)), [events, hidden]);
@@ -989,8 +992,8 @@ export default function ContentCalendarModule() {
     if (e.src === "notification") {
       const p = e.plan?.payload || {};
       setEd({
-        kind: "notification", id: e.id, isSeries: !!e.plan?.recurrence,
-        data: { title: p.title || "", message: p.message || "", image: p.image || "", title_en: p.title_en || "", message_en: p.message_en || "", segment: p.segment, payload: p, recurrence: e.plan?.recurrence },
+        kind: "notification", id: e.id, isSeries: !!e.series,
+        data: { title: p.title || "", message: p.body || "", image: p.image_url || "", title_en: p.title_en || "", message_en: p.body_en || "", segment: !p.target || p.target === "all" ? "all" : "hedefli kitle", payload: p, recurrence: e.plan?.recurrence },
         when: whenFromPlan(e.plan),
       });
       return;
@@ -1002,8 +1005,8 @@ export default function ContentCalendarModule() {
     }
     if (e.src === "blog") {
       await loadBlog();
-      const { data: post } = await supabase.from("blog_posts").select("id, title, excerpt, cover_image, is_published, published_at, unpublish_at").eq("id", e.id).maybeSingle();
-      setEd({ kind: "blog", id: e.id, data: { post_id: e.id, post }, when: { ...whenFromWindow(post?.published_at || e.start, post?.unpublish_at, null) } });
+      const { data: post } = await supabase.from("posts").select("id, title, excerpt, image_url, is_active, published_at").eq("id", e.id).maybeSingle();
+      setEd({ kind: "blog", id: e.id, data: { post_id: e.id, post }, when: { ...whenFromWindow(post?.published_at || e.start, e.end || null, null) } });
       return;
     }
     if (e.src === "home") {
@@ -1012,10 +1015,12 @@ export default function ContentCalendarModule() {
         return;
       }
       const it = e.item || {};
-      const { publish_at, unpublish_at, repeat, _order, ...data } = it;
-      // Yalnız kaldırma zamanı olan öğe (şu an yayında) → başlangıç "şimdi".
-      const start = publish_at || new Date(Math.floor(Date.now() / 60e3) * 60e3).toISOString();
-      setEd({ kind: e.kind, id: it.id, isSeries: !!repeat, data, when: whenFromWindow(start, unpublish_at || null, repeat) });
+      if (e.kind === "posters") await loadBlog();
+      const data = fromRow(it);
+      // Tekrarlı öğede tıklanan turun penceresi; yalnız kaldırma zamanı olan öğe (şu an yayında) → başlangıç "şimdi".
+      const start = e.point === "unpublish" ? new Date(Math.floor(Date.now() / 60e3) * 60e3).toISOString() : e.start;
+      const end = e.point === "unpublish" ? e.start : e.end || null;
+      setEd({ kind: e.kind, id: it.id, isSeries: !!e.repeat, data, when: whenFromWindow(start, end, e.repeat) });
     }
   };
 
@@ -1083,7 +1088,7 @@ export default function ContentCalendarModule() {
         </div>
 
         {denied ? (
-          <p className="hint">Takvimi görmek için “Anasayfa İçeriği” yetkisi gerekir.</p>
+          <p className="hint">Takvimi görmek için “İçerik” ya da “Kampanyalar” yetkisi gerekir.</p>
         ) : events === null ? (
           <div className="skeleton-block" style={{ height: 420 }} />
         ) : view === "month" ? (

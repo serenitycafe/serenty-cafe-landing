@@ -1,18 +1,53 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { supabase } from "../lib/supabase";
 
 // =============================================================================
 // Personel — seçili dönemde hangi personel kaç QR okuttu
 // =============================================================================
-// Kaynak: analytics_staff RPC (supabase/staff_scans.sql). Her QR, üreten panel
-// hesabına bağlanır (qr_tokens.issued_by); okutma anında kalıcı qr_scans
-// satırı yazılır. Dönem seçimi Analiz sayfasının Gün/Hafta/Ay/Yıl seçicisi.
+// Kaynak: analytics_staff RPC (serentycafe-app migrations/20261212100600_staff_goals.sql).
+// Her kasa işlemi loyalty_events'e personeliyle yazılır (QR'da qr_tokens.created_by,
+// üye numarasıyla işlemde işlemi yapan hesap). Dönem seçimi Analiz sayfasının seçicisi.
 //
-//   Damga        : damga basılan kahve adedi (çoklu okutma adet kadar sayılır)
+//   Okutma       : yaprak + ücretsiz kahve + kupon işlemleri
+//   Yaprak       : verilen yaprak adedi (çoklu okutma adet kadar sayılır)
 //   Ücretsiz     : kullanılan ücretsiz kahve adedi
-//   Yeni müşteri : ilk QR damgası + üyeliği okutmadan ≤ N dk önce açılmış
+//   Kupon        : kullanılan çark kuponu (yalnız dönemde varsa sütun çıkar)
+//   Yeni müşteri : ilk yaprağı bu personelden + üyeliği işlemden ≤ N dk önce açılmış
 //                  (kasada uygulamayı indirtip kaydettirdiği müşteri)
 
 const fmt = (n) => (Number(n) || 0).toLocaleString("tr-TR");
+
+/**
+ * Seçili dönemin ve önceki dönemin personel özeti (Analiz sayfası dönemi
+ * değiştikçe yeniden yüklenir). range: AnalyticsPanel resolveRange çıktısı
+ * ({ from, to, prev: { from, to } } — ms). null → yükleme yok.
+ */
+export function useStaffAnalytics(range) {
+  const [state, setState] = useState({ data: null, prev: null, loading: true });
+  const key = range ? `${range.from}|${range.to}|${range.prev?.from}|${range.prev?.to}` : "";
+  useEffect(() => {
+    if (!range) return undefined;
+    let alive = true;
+    setState((s) => ({ ...s, loading: true }));
+    const iso = (ms) => new Date(ms).toISOString();
+    const call = (from, to) => supabase.rpc("analytics_staff", { p_from: iso(from), p_to: iso(to) });
+    Promise.all([
+      call(range.from, range.to),
+      range.prev ? call(range.prev.from, range.prev.to) : Promise.resolve({ data: null }),
+    ]).then(([cur, prev]) => {
+      if (!alive) return;
+      if (cur.error) console.warn("analytics_staff:", cur.error.message);
+      const ok = (r) => (r?.error || r?.data?.ok === false ? null : r?.data ?? null);
+      setState({ data: ok(cur), prev: ok(prev), loading: false });
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return state;
+}
 
 function Trend({ cur, prev }) {
   if (prev == null) return null;
@@ -61,7 +96,8 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
     }),
     { scans: 0, stamp: 0, free: 0, fresh: 0 },
   );
-  const showBirthday = rows.some((r) => Number(r.birthdays) > 0);
+  // Koordinat'taki "Doğum g." sütununun yerinde: kupon (yalnız dönemde varsa)
+  const showBirthday = rows.some((r) => Number(r.coupons) > 0);
   const unassigned = Number(data?.unassigned?.scans) || 0;
   const windowMin = data?.window_min || 10;
 
@@ -69,8 +105,8 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
     <div className="analytics-block">
       <div className="an-block-head">
         <div className="block-title" style={{ margin: 0 }}>Personel</div>
-        <span className="an-pill" title="Müşterinin ilk QR damgası ve üyeliği okutmadan kısa süre önce açılmış">
-          Yeni müşteri: kayıttan ≤ {windowMin} dk sonra ilk damga
+        <span className="an-pill" title="Müşterinin ilk yaprağı ve üyeliği işlemden kısa süre önce açılmış">
+          Yeni müşteri: kayıttan ≤ {windowMin} dk sonra ilk yaprak
         </span>
       </div>
 
@@ -86,7 +122,7 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
         <>
           <div className="sf-totals">
             <div><b>{fmt(total.scans)}</b><span>QR okutma</span></div>
-            <div><b>{fmt(total.stamp)}</b><span>damgalı kahve</span></div>
+            <div><b>{fmt(total.stamp)}</b><span>yaprak</span></div>
             <div><b>{fmt(total.free)}</b><span>ücretsiz kahve</span></div>
             <div className="sf-accent"><b>{fmt(total.fresh)}</b><span>yeni müşteri</span></div>
           </div>
@@ -96,9 +132,9 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
               <span />
               <span>Personel</span>
               <span>Okutma</span>
-              <span>Damga</span>
+              <span>Yaprak</span>
               <span>Ücretsiz</span>
-              {showBirthday && <span>Doğum g.</span>}
+              {showBirthday && <span>Kupon</span>}
               <span>Yeni müşteri</span>
             </div>
             {rows.map((r, i) => {
@@ -123,10 +159,10 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
                     <b>{fmt(scans)}</b>
                     <Trend cur={scans} prev={prev ? Number(p?.scans) || 0 : null} />
                   </div>
-                  <div className="sf-num" data-label="Damga"><b>{fmt(r.stamp_coffees)}</b></div>
+                  <div className="sf-num" data-label="Yaprak"><b>{fmt(r.stamp_coffees)}</b></div>
                   <div className="sf-num" data-label="Ücretsiz"><b>{fmt(r.free_coffees)}</b></div>
                   {showBirthday && (
-                    <div className="sf-num" data-label="Doğum g."><b>{fmt(r.birthdays)}</b></div>
+                    <div className="sf-num" data-label="Kupon"><b>{fmt(r.coupons)}</b></div>
                   )}
                   <div className="sf-num sf-accent" data-label="Yeni müşteri">
                     <b>{fmt(r.new_customers)}</b>
@@ -138,9 +174,9 @@ export default function StaffInsights({ data, prev, loading, periodVs }) {
           </div>
 
           <p className="sf-note">
-            Okutma trendi {periodVs}. Ücretsiz kahve ve doğum günü ikramı yeni müşteri sayılmaz.
+            Okutma trendi {periodVs}. Ücretsiz kahve ve kupon kullanımı yeni müşteri sayılmaz.
             {unassigned > 0 && (
-              <> {fmt(unassigned)} okutma personel bilgisi olmadan kaydedildi (bu özellikten önce üretilen QR'lar).</>
+              <> {fmt(unassigned)} işlem personel bilgisi olmadan kaydedildi (personel hesabı silinmiş).</>
             )}
           </p>
         </>

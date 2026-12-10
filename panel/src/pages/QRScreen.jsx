@@ -12,6 +12,9 @@ import {
   CalendarDays, Coffee, History, Monitor, MonitorOff, QrCode, RotateCw, Search, UserRound,
 } from "lucide-react";
 import "../styles/QRScreen.css";
+import { BirthdayScanResult, StaffNoteBadge } from "../components/QrSettingsExtras.jsx";
+import StaffGoals, { useStaffProgress } from "../components/StaffGoals.jsx";
+import StaffPay from "../components/StaffPay.jsx";
 
 // QR'ın geçerlilik süresini SUNUCU belirler (app_settings loyalty.qr_ttl_seconds,
 // issue_qr_token → expires_at / ttl). Bu değer yalnız yanıt ttl taşımazsa yedek.
@@ -20,7 +23,9 @@ const TTL_FALLBACK = 120;
 // üst sınırı 10). Ayar okunamazsa bu kullanılır — sunucu yine kendisi denetler.
 const MAX_STAMPS_DEFAULT = 10;
 const QR_COLOR = { dark: "#193B24", light: "#ffffff" };
-const QR_TOKEN_COLUMNS = "token, stamps, used_at, used_by, used_action, used_label, expires_at";
+const QR_TOKEN_COLUMNS = "token, stamps, used_at, used_by, used_action, used_label, expires_at" +
+  // Okutma anında sunucuda yazılan seviye / indirim / rol (20261212100500_students_roles_discounts.sql).
+  ", result_discount, result_tier_name, result_role";
 // Realtime kaçırırsa okutma sonucu en geç bu kadar gecikmeyle görünür
 // (bkz. listenForRedeem). PK ile tek satır okuma — QR başına en çok ~24 istek.
 const POLL_MS = 2500;
@@ -109,6 +114,7 @@ function StaffHeader({ name }) {
         <h1>Merhaba{name ? " " + name : ""}</h1>
         <p>Bugün harika bir kahve günü!</p>
       </div>
+      <StaffNoteBadge />
       <div className="qr-date">
         <CalendarDays size={22} aria-hidden="true" />
         <div>
@@ -169,6 +175,8 @@ export default function QRScreen() {
   const [scan, setScan] = useState(null); // okutan kişinin sonucu
   // Her okutmada / kasada işlemde artar → "Son işlemler" listesi tazelenir.
   const [scanSeq, setScanSeq] = useState(0);
+  // Personel hedefleri + prim kartı (my_staff_progress); her okutmada tazelenir.
+  const progress = useStaffProgress(scanSeq);
 
   // Müşteri ekranı (2. monitör) paylaşımı
   const [shareState, setShareState] = useState("off"); // 'off' | 'connecting' | 'on'
@@ -238,6 +246,8 @@ export default function QRScreen() {
         earnedFree: result.earnedFree,
         freeRemaining: result.freeRemaining,
         coupon: result.coupon,
+        discount: result.discount,
+        tierName: result.tierName,
       },
     });
   }, [postToCustomer]);
@@ -297,11 +307,17 @@ export default function QRScreen() {
         total: account?.total_coffee ?? 0,
         hasAccount: !!account,
         freeUsed: action === "redeem",
+        // Doğum günü pastası teslimi mi (claim_birthday_qr).
+        birthday: action === "birthday",
         // Kart doldu mu? Eklenen adet, eklemeden sonraki yapraktan büyükse
         // sayaç başa sarmıştır (yaprak % hedef).
         earnedFree: action === "stamp" && !!account && stamps < count,
         freeRemaining: account?.rewards ?? 0,
         coupon: action === "coupon" ? detail.replace(/^kupon:\s*/i, "") || "Kupon" : null,
+        // Seviye (kahve / rol / kişiye özel / öğrenci → en yükseği) ve indirimi.
+        discount: n.result_discount ?? 0,
+        tierName: n.result_tier_name || null,
+        role: n.result_role || null,
         count,
       };
       setScan(result);
@@ -651,7 +667,10 @@ export default function QRScreen() {
 
   return (
     <div className="qr-page">
-      <StaffHeader name={firstName} />
+      <StaffHeader name={progress?.first_name || firstName} />
+
+      {/* Personelin yeni üye hedefleri (yönetici belirler; yoksa çizilmez) */}
+      <StaffGoals data={progress} />
 
       <div className="qr-layout has-pay">
         <div className="qr-card">
@@ -707,7 +726,8 @@ export default function QRScreen() {
           <div className="qr-body has-side">
             <div className="qr-side">
               {/* Okutan kişinin sonucu */}
-              {scan && (
+              {scan && scan.birthday && <BirthdayScanResult name={scan.name} />}
+              {scan && !scan.birthday && (
                 <div className={"scan-result" + (scan.freeUsed || scan.earnedFree || scan.coupon ? " reward" : "")}>
                   <div className="scan-check">
                     {scan.freeUsed ? "🎁" : scan.coupon ? "🏷️" : scan.earnedFree ? "🎉" : "✓"}
@@ -734,8 +754,20 @@ export default function QRScreen() {
                           scan.stamps
                         }/${stampGoal} yaprak`}
                   </div>
-                  {(scan.coupon || (scan.freeRemaining > 0 && !scan.earnedFree)) && (
+                  {(scan.coupon || (scan.freeRemaining > 0 && !scan.earnedFree) || scan.tierName || scan.discount > 0) && (
                     <div className="scan-badges">
+                      {/* SEVİYE + İNDİRİM ŞERİDİ (Koordinat) — kasadaki görevli fiyatı buna göre yazar. */}
+                      {(scan.tierName || scan.discount > 0) && (
+                        <div className="scan-tier">
+                          {scan.tierName && <span className="scan-tier-name">{scan.tierName}</span>}
+                          {scan.role && <span className="scan-tier-name">🏷️ {scan.role}</span>}
+                          {scan.discount > 0 ? (
+                            <span className="scan-tier-disc">%{scan.discount} indirim</span>
+                          ) : (
+                            <span className="scan-tier-nodisc">indirim yok</span>
+                          )}
+                        </div>
+                      )}
                       {scan.coupon && (
                         <div className="scan-tier">
                           <span className="scan-tier-disc">🏷️ {scan.coupon}</span>
@@ -899,9 +931,10 @@ export default function QRScreen() {
           </div>
         </div>
 
-        {/* Sağ sütun (Koordinat'taki prim kartının yeri): üye numarasıyla
-            işlem + son kasa hareketleri. */}
+        {/* Sağ sütun: Koordinat'taki aylık prim + ücret kartı (yönetici girdiyse)
+            ve altında Serenity ekleri — üye numarasıyla işlem + son kasa hareketleri. */}
         <div className="qr-aside">
+          <StaffPay data={progress} />
           <MemberBox
             canEdit={canEdit}
             stamps={clampCount(coffeeCount, maxStamps)}

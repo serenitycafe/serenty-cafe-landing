@@ -1,76 +1,86 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { rpc, errText } from "../lib/api";
+import { slugify } from "../lib/format";
+import { useCan } from "../lib/panelAccess";
 import { useToast } from "../components/Toast.jsx";
 
-// Mobil Ionicons ile eşleşen ikon seçenekleri (emoji sadece panelde önizleme).
+// =============================================================================
+// Seviye İndirimleri — Koordinat "Seviye İndirimleri" sayfasının Serenity karşılığı.
+// Kaynak: public.tiers (Serenity'de seviyeler tablo; Koordinat'ta app_settings JSON'u).
+// Bu sayfa ad / eşik / indirim % / renk / ikon / öğrenci seviyesi alanlarını yazar
+// (save_level_discounts RPC, discounts yetkisi). Ayrıcalık metni ve aktiflik
+// "Seviyeler & Rozetler" sayfasınındır; burada değişmez.
+// =============================================================================
+
+// Uygulamadaki ikon adları (Seviyeler & Rozetler ile aynı). Emoji yalnız panelde önizleme.
 const ICON_OPTIONS = [
-  { key: "cafe", emoji: "☕" },
-  { key: "ribbon", emoji: "🎗️" },
+  { key: "sprout", emoji: "🌱" },
+  { key: "leaf", emoji: "🍃" },
+  { key: "tree", emoji: "🌳" },
+  { key: "pine-tree", emoji: "🌲" },
+  { key: "coffee", emoji: "☕" },
   { key: "star", emoji: "⭐" },
-  { key: "diamond", emoji: "💎" },
+  { key: "gem", emoji: "💎" },
+  { key: "crown", emoji: "👑" },
   { key: "trophy", emoji: "🏆" },
-  { key: "sparkles", emoji: "✨" },
-  { key: "flame", emoji: "🔥" },
   { key: "medal", emoji: "🏅" },
 ];
-const iconEmoji = (key) =>
-  ICON_OPTIONS.find((o) => o.key === key)?.emoji || "☕";
+const iconEmoji = (key) => ICON_OPTIONS.find((o) => o.key === key)?.emoji || "☕";
 
-// Panel hiç kayıt bulamazsa gösterilecek varsayılan (mobil ile aynı).
-const DEFAULT_TIERS = [
-  { key: "bronz", name: "Bronz", threshold: 0, discount: 0, color: "#B87333", icon: "cafe" },
-  { key: "gumus", name: "Gümüş", threshold: 25, discount: 0, color: "#8E939E", icon: "ribbon" },
-  { key: "gold", name: "Gold", threshold: 50, discount: 5, color: "#D95600", icon: "star" },
-  { key: "platin", name: "Platin", threshold: 100, discount: 10, color: "#5E6E86", icon: "diamond" },
-];
+const clampInt = (v, min = 0, max = 999999) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
 
-const clampInt = (v, min = 0, max = 999999) =>
-  Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
-
-// Ada göre benzersiz key üret (a-z0-9), çakışırsa sonuna sayı ekle.
+// Ada göre benzersiz kimlik (a-z0-9-), çakışırsa sonuna sayı ekle.
 function makeKey(name, existing) {
-  let base =
-    (name || "")
-      .toLowerCase()
-      .replace(/ı/g, "i")
-      .replace(/ş/g, "s")
-      .replace(/ğ/g, "g")
-      .replace(/ü/g, "u")
-      .replace(/ö/g, "o")
-      .replace(/ç/g, "c")
-      .replace(/[^a-z0-9]+/g, "")
-      .slice(0, 20) || "seviye";
-  let key = base;
+  const base = slugify(name, 24) || "seviye";
+  let key = base.length >= 2 ? base : "seviye";
   let n = 1;
-  while (existing.includes(key)) key = base + ++n;
+  while (existing.includes(key)) key = `${base}-${++n}`;
   return key;
 }
+
+let tmpSeq = 0;
+
+const SAVE_CODES = {
+  empty: "En az bir seviye olmalı.",
+  duplicate_threshold: "İki seviye aynı kahve eşiğine sahip olamaz.",
+  duplicate_id: "Seviye anahtarları çakışıyor — bir seviyeyi silip tekrar ekleyin.",
+  multiple_student: "Yalnız bir öğrenci seviyesi olabilir.",
+  invalid: "Bir alan geçersiz (ad 1–30 karakter, eşik ≥ 0, indirim 0–100).",
+};
+
+const fromRow = (t) => ({
+  key: t.id,
+  id: t.id,
+  name: t.name,
+  threshold: t.min_coffee,
+  discount: t.discount ?? 0,
+  color: t.color || "#B87333",
+  icon: t.icon || "leaf",
+  student: !!t.is_student,
+  active: t.is_active !== false,
+});
 
 export default function LevelDiscountsPanel() {
   const [tiers, setTiers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const canEdit = useCan("discounts", true);
   const toast = useToast();
 
   const load = useCallback(async () => {
     setLoading(true);
     const { data, error } = await supabase
-      .from("app_settings")
-      .select("value")
-      .eq("section", "loyalty_tiers")
-      .maybeSingle();
-    if (!error && Array.isArray(data?.value) && data.value.length) {
-      const sorted = [...data.value].sort(
-        (a, b) => (a.threshold || 0) - (b.threshold || 0)
-      );
-      setTiers(sorted);
-    } else if (error) {
+      .from("tiers")
+      .select("id, name, min_coffee, discount, color, icon, is_student, is_active")
+      .order("min_coffee", { ascending: true });
+    if (error) {
       console.error(error);
-      toast.error("Seviyeler yüklenemedi: " + error.message);
-      setTiers(DEFAULT_TIERS);
+      toast.error("Seviyeler yüklenemedi: " + errText(error));
+      setTiers([]);
     } else {
-      setTiers(DEFAULT_TIERS);
+      setTiers((data || []).map(fromRow));
     }
     setDirty(false);
     setLoading(false);
@@ -92,17 +102,18 @@ export default function LevelDiscountsPanel() {
 
   function addTier() {
     setTiers((prev) => {
-      const maxThr = prev.reduce((m, t) => Math.max(m, t.threshold || 0), 0);
-      const key = makeKey("seviye", prev.map((t) => t.key));
+      const maxThr = prev.reduce((m, t) => Math.max(m, Number(t.threshold) || 0), 0);
       return [
         ...prev,
         {
-          key,
+          key: `new-${++tmpSeq}`,
+          _new: true,
           name: "Yeni Seviye",
           threshold: maxThr + 50,
           discount: 0,
           color: "#B87333",
           icon: "trophy",
+          active: true,
         },
       ];
     });
@@ -122,53 +133,58 @@ export default function LevelDiscountsPanel() {
 
   async function save() {
     // Doğrula + normalize et
-    const cleaned = tiers.map((t) => ({
-      key: t.key,
-      name: (t.name || "").trim() || "Seviye",
-      threshold: clampInt(t.threshold),
-      discount: clampInt(t.discount, 0, 100),
-      color: t.color || "#B87333",
-      icon: t.icon || "cafe",
-      // Öğrenci seviyesi: onaylanan öğrencilere otomatik atanır, kahveyle
-      // kazanılmaz (sunucu: student_tier_key / tier_key).
-      ...(t.student ? { student: true } : {}),
-    }));
+    const taken = tiers.filter((t) => !t._new).map((t) => t.id);
+    const cleaned = tiers.map((t) => {
+      const name = (t.name || "").trim().slice(0, 30) || "Seviye";
+      const id = t._new ? makeKey(name, taken) : t.id;
+      if (t._new) taken.push(id);
+      return {
+        id,
+        ...(t._new ? { _new: true } : {}),
+        name,
+        min_coffee: clampInt(t.threshold),
+        discount: clampInt(t.discount, 0, 100),
+        color: /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#B87333",
+        icon: t.icon || "leaf",
+        // Öğrenci seviyesi: onaylanan öğrencilere otomatik atanır, kahveyle
+        // kazanılmaz (sunucu: student_tier_id / _tier_of).
+        is_student: !!t.student,
+        _active: t.active,
+      };
+    });
 
     if (cleaned.length === 0) {
       toast.error("En az bir seviye olmalı.");
       return;
     }
-    // Eşik benzersizliği (aynı eşikte iki seviye karışıklık yaratır)
-    const thrs = cleaned.map((t) => t.threshold);
+    // Eşik benzersizliği (aynı eşikte iki aktif seviye karışıklık yaratır)
+    const thrs = cleaned.filter((t) => t._active !== false).map((t) => t.min_coffee);
     if (new Set(thrs).size !== thrs.length) {
       toast.error("İki seviye aynı kahve eşiğine sahip olamaz.");
       return;
     }
-    // key benzersizliği güvence
-    const keys = cleaned.map((t) => t.key);
-    if (new Set(keys).size !== keys.length) {
-      toast.error("Seviye anahtarları çakışıyor — bir seviyeyi silip tekrar ekleyin.");
-      return;
-    }
 
-    cleaned.sort((a, b) => a.threshold - b.threshold);
+    cleaned.sort((a, b) => a.min_coffee - b.min_coffee);
 
     setSaving(true);
-    const { data: u } = await supabase.auth.getUser();
-    const { error } = await supabase.from("app_settings").upsert(
-      { section: "loyalty_tiers", value: cleaned, updated_by: u?.user?.id || null },
-      { onConflict: "section" }
-    );
-    setSaving(false);
-    if (error) {
-      console.error(error);
-      toast.error("Kaydedilemedi: " + error.message);
-    } else {
-      setTiers(cleaned);
-      setDirty(false);
+    try {
+      await rpc(
+        "save_level_discounts",
+        // eslint-disable-next-line no-unused-vars
+        { p_tiers: cleaned.map(({ _active, ...t }) => t) },
+        SAVE_CODES
+      );
       toast.success("Seviyeler kaydedildi");
+      await load();
+    } catch (e) {
+      console.error(e);
+      toast.error("Kaydedilemedi: " + errText(e));
+    } finally {
+      setSaving(false);
     }
   }
+
+  const readOnly = !canEdit;
 
   return (
     <div className="wrap content-panel">
@@ -184,10 +200,10 @@ export default function LevelDiscountsPanel() {
           </p>
         </div>
         <div className="content-actions">
-          <button className="btn-secondary" onClick={addTier} disabled={loading}>
+          <button className="btn-secondary" onClick={addTier} disabled={loading || readOnly}>
             + Yeni Seviye
           </button>
-          <button className="btn-primary" disabled={saving || loading} onClick={save}>
+          <button className="btn-primary" disabled={saving || loading || readOnly} onClick={save}>
             {saving ? "Kaydediliyor…" : "Kaydet"}
           </button>
         </div>
@@ -214,13 +230,11 @@ export default function LevelDiscountsPanel() {
           {tiers.length > 0 && (
             <div className="tier-preview">
               {[...tiers]
-                .sort((a, b) => (a.threshold || 0) - (b.threshold || 0))
+                .filter((t) => t.active !== false)
+                .sort((a, b) => (Number(a.threshold) || 0) - (Number(b.threshold) || 0))
                 .map((t, i, arr) => (
                   <div className="tier-step" key={t.key}>
-                    <span
-                      className="tier-step-badge"
-                      style={{ background: t.color || "#B87333" }}
-                    >
+                    <span className="tier-step-badge" style={{ background: t.color || "#B87333" }}>
                       {iconEmoji(t.icon)}
                     </span>
                     <b>{t.name || "Seviye"}</b>
@@ -241,9 +255,18 @@ export default function LevelDiscountsPanel() {
               </span>
 
               <div className="field">
-                <label>Seviye adı</label>
+                <label>
+                  Seviye adı
+                  {t.active === false && (
+                    <span className="hint" style={{ margin: 0, display: "inline" }}>
+                      {" "}· pasif
+                    </span>
+                  )}
+                </label>
                 <input
                   value={t.name || ""}
+                  maxLength={30}
+                  disabled={readOnly}
                   onChange={(e) => patch(i, "name", e.target.value)}
                 />
               </div>
@@ -254,6 +277,7 @@ export default function LevelDiscountsPanel() {
                   type="number"
                   min={0}
                   value={t.threshold}
+                  disabled={readOnly}
                   onChange={(e) => patch(i, "threshold", e.target.value)}
                 />
               </div>
@@ -265,6 +289,7 @@ export default function LevelDiscountsPanel() {
                   min={0}
                   max={100}
                   value={t.discount}
+                  disabled={readOnly}
                   onChange={(e) => patch(i, "discount", e.target.value)}
                 />
               </div>
@@ -274,15 +299,12 @@ export default function LevelDiscountsPanel() {
                 <input
                   type="color"
                   value={t.color || "#B87333"}
+                  disabled={readOnly}
                   onChange={(e) => patch(i, "color", e.target.value)}
                 />
               </div>
 
-              <button
-                className="tier-del"
-                title="Seviyeyi sil"
-                onClick={() => removeTier(i)}
-              >
+              <button className="tier-del" title="Seviyeyi sil" disabled={readOnly} onClick={() => removeTier(i)}>
                 ✕
               </button>
 
@@ -293,6 +315,7 @@ export default function LevelDiscountsPanel() {
                 <input
                   type="checkbox"
                   checked={!!t.student}
+                  disabled={readOnly}
                   onChange={(e) => toggleStudent(i, e.target.checked)}
                 />
                 <span>
@@ -307,7 +330,8 @@ export default function LevelDiscountsPanel() {
                   <button
                     key={ic.key}
                     type="button"
-                    className={"icon-opt" + ((t.icon || "cafe") === ic.key ? " on" : "")}
+                    disabled={readOnly}
+                    className={"icon-opt" + ((t.icon || "leaf") === ic.key ? " on" : "")}
                     onClick={() => patch(i, "icon", ic.key)}
                   >
                     <span className="icon-emoji">{ic.emoji}</span>
@@ -317,19 +341,15 @@ export default function LevelDiscountsPanel() {
             </div>
           ))}
 
-          {tiers.length === 0 && (
-            <div className="empty">
-              Henüz seviye yok. "+ Yeni Seviye" ile ekle.
-            </div>
-          )}
+          {tiers.length === 0 && <div className="empty">Henüz seviye yok. "+ Yeni Seviye" ile ekle.</div>}
         </>
       )}
 
       <p className="hint">
         Bir müşterinin seviyesi, toplam kahve sayısı ≥ eşik olan en yüksek
-        seviyedir. İndirim QR okutmada otomatik hesaplanır; kasada, müşteri
-        ekranında ve mobil profilde görünür. En düşük seviyenin eşiği <b>0</b>
-        olmalı (herkes bir seviyeye girsin).
+        seviyedir; rolüne bağlı ya da kişiye özel atanmış seviye daha yüksekse o geçerlidir.
+        İndirim QR okutmada otomatik hesaplanır; kasada, müşteri ekranında ve mobil
+        profilde görünür. En düşük seviyenin eşiği <b>0</b> olmalı (herkes bir seviyeye girsin).
       </p>
     </div>
   );

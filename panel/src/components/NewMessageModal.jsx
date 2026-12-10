@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { errText, rpc } from "../lib/api";
 
 // =============================================================================
 // Yeni mesaj — panelden DİLEDİĞİN kullanıcıya mesaj başlat (Öneri & Şikayet)
 // =============================================================================
-// Kullanıcı ad / e-posta / telefon / Kahve ID ile aranır, seçilir, mesaj
-// yazılır → feedback_admin_start (supabase/feedback_admin_start.sql):
-// sohbet açar (ya da kullanıcının açık yönetici sohbetine ekler), uygulama içi
-// bildirim + push gönderir. Kullanıcı bildirime dokununca sohbet açılır ve
+// Müşteri ad / üye numarası / e-posta ile aranır (feedback_user_search — e-posta
+// maskeli), seçilir, mesaj yazılır → feedback_admin_start (migration
+// 20261212100800_notifications_feedback_parity.sql): sohbet açar (ya da
+// müşterinin açık yönetici sohbetine ekler), uygulama içi bildirim + push
+// gönderir. Müşteri bildirime dokununca Görüş & öneri → Mesajlarım açılır ve
 // aynı yerden cevap yazabilir.
 // -----------------------------------------------------------------------------
 
 const MAX_LEN = 2000;
 
 function nameOf(u) {
-  const n = `${u.first_name || ""} ${u.last_name || ""}`.trim();
-  return n || u.email || "İsimsiz";
+  return (u.name || "").trim() || u.email_hint || "İsimsiz";
 }
 
 export default function NewMessageModal({ onClose, onSent, toast }) {
@@ -31,7 +32,7 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
   // Kullanıcı arama (300 ms bekleyip; son isteğin cevabı geçerli)
   useEffect(() => {
     if (user) return undefined;
-    const safe = query.replace(/[%,()]/g, " ").trim();
+    const safe = query.trim();
     if (safe.length < 2) {
       setResults([]);
       setSearching(false);
@@ -40,15 +41,7 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
     const id = ++reqId.current;
     setSearching(true);
     const t = setTimeout(async () => {
-      const like = `%${safe}%`;
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("id, first_name, last_name, email, phone, member_code")
-        .or(
-          `first_name.ilike.${like},last_name.ilike.${like},email.ilike.${like},phone.ilike.${like},member_code.ilike.${like}`,
-        )
-        .order("first_name", { ascending: true, nullsFirst: false })
-        .limit(8);
+      const { data, error } = await supabase.rpc("feedback_user_search", { p_query: safe, p_limit: 8 });
       if (id !== reqId.current) return;
       setSearching(false);
       setResults(error ? [] : data || []);
@@ -70,22 +63,21 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
     const msg = text.trim();
     if (!user || !msg || busy) return;
     setBusy(true);
-    const { data, error } = await supabase.rpc("feedback_admin_start", {
-      p_user_id: user.id,
-      p_message: msg,
-    });
-    setBusy(false);
-    if (error || !data?.success) {
-      toast.error(
-        error?.code === "PGRST202"
-          ? "Önce supabase/feedback_admin_start.sql çalıştırılmalı."
-          : data?.message || error?.message || "Mesaj gönderilemedi",
+    let data;
+    try {
+      data = await rpc(
+        "feedback_admin_start",
+        { p_user: user.id, p_body: msg },
+        { not_found: "Müşteri bulunamadı ya da hesabı pasif.", invalid: "Mesaj boş olamaz.", too_long: "Mesaj en fazla 2000 karakter olabilir." },
       );
+    } catch (e) {
+      setBusy(false);
+      toast.error("Mesaj gönderilemedi: " + errText(e));
       return;
     }
-    if (data.push_error) toast.info("Mesaj gönderildi; push iletilemedi, uygulama içi bildirim düştü.");
-    else toast.success(`${nameOf(user)} kişisine mesaj gönderildi`);
-    onSent(data.feedback_id);
+    setBusy(false);
+    toast.success(`${nameOf(user)} kişisine mesaj gönderildi`);
+    onSent(data.thread_id);
   }
 
   return (
@@ -104,7 +96,7 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
           </button>
         </div>
         <p className="modal-sub">
-          Mesaj kullanıcıya push ve uygulama içi bildirim olarak gider; kullanıcı aynı
+          Mesaj müşteriye push ve uygulama içi bildirim olarak gider; müşteri aynı
           sohbetten sana cevap yazabilir.
         </p>
 
@@ -116,7 +108,7 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
             <div className="nm-who">
               <div className="nm-name">{nameOf(user)}</div>
               <div className="nm-meta">
-                {[user.member_code, user.email, user.phone].filter(Boolean).join("  •  ")}
+                {[user.member_code && `#${user.member_code}`, user.email_hint].filter(Boolean).join("  •  ")}
               </div>
             </div>
             <button className="nm-change" onClick={() => setUser(null)} disabled={busy}>
@@ -128,7 +120,7 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
             <input
               className="search nm-search"
               autoFocus
-              placeholder="Ad, e-posta, telefon ya da Kahve ID ara…"
+              placeholder="Ad, üye numarası ya da e-posta ara…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -137,7 +129,7 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
                 {searching && results.length === 0 ? (
                   <div className="nm-empty">Aranıyor…</div>
                 ) : results.length === 0 ? (
-                  <div className="nm-empty">Kullanıcı bulunamadı.</div>
+                  <div className="nm-empty">Müşteri bulunamadı.</div>
                 ) : (
                   results.map((u) => (
                     <button key={u.id} className="nm-row" onClick={() => setUser(u)}>
@@ -145,7 +137,7 @@ export default function NewMessageModal({ onClose, onSent, toast }) {
                       <div className="nm-who">
                         <div className="nm-name">{nameOf(u)}</div>
                         <div className="nm-meta">
-                          {[u.member_code, u.email || u.phone].filter(Boolean).join("  •  ")}
+                          {[u.member_code && `#${u.member_code}`, u.email_hint].filter(Boolean).join("  •  ")}
                         </div>
                       </div>
                     </button>
