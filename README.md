@@ -10,12 +10,20 @@ Serenity Cafe'nin (Harbiye, Defne / Hatay) tanıtım ve yasal metin sitesi. Uygu
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173 (geliştirmede sayfalar tarayıcıda çizilir)
-npm run build      # tsc + vite build + SSR build + scripts/prerender.mjs → dist/
+npm run dev        # http://localhost:5174 (geliştirmede sayfalar tarayıcıda çizilir)
+npm run dev:panel  # yönetim paneli: http://localhost:5173/serenity-p/
+npm run build      # tsc + vite build + SSR build + scripts/prerender.mjs → dist/, ardından panel → dist/serenity-p/
 npm run preview    # dist/ klasörünü http://localhost:4173 adresinde sunar
 ```
 
 Node 20 veya üstü gerekir.
+
+## Yönetim paneli (`/serenity-p/`)
+
+Kafe yönetim paneli bu projenin içindedir: kaynak `panel/`, yapılandırma `vite.panel.config.ts`, yayın adresi
+`/serenity-p/`. Ortam değişkenleri (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) proje kökündeki `.env.local`
+dosyasından okunur; şablon `.env.example`. Ayrıntılar: [`panel/README.md`](panel/README.md).
+`npm run check:rpc` panelin veritabanı çağrılarını `../serentycafe-app/supabase` şemasıyla karşılaştırır.
 
 ## Sayfalar
 
@@ -46,10 +54,10 @@ Sitedeki tüm işletme ve şirket bilgileri tek dosyadan gelir: **`site.config.m
 | `company.address` | Tebligata elverişli açık adres |
 | `company.taxOffice`, `company.taxNumber` | Vergi dairesi ve numarası |
 | `company.mersis` | MERSİS numarası; yoksa `""` yazın ("—" görünür) |
-| `company.email` | KVKK başvuruları ve hesap silme talepleri için e-posta (ör. `kvkk@serenitycafe.com.tr`) |
+| `company.email` | KVKK başvuruları ve hesap silme talepleri için e-posta (ör. `kvkk@serenitycafetr.com`) |
 | `company.kep` | KEP adresi; yoksa `""` yazın |
 | `company.phone` | Şirket telefonu (şu an kafe telefonu) |
-| `siteUrl` | Alan adı **henüz teyit edilmedi** (`https://serenitycafe.com.tr`); canonical, sitemap ve yasal metinler buradan beslenir |
+| `siteUrl` | Alan adı (`https://serenitycafetr.com`); canonical, sitemap ve yasal metinler buradan beslenir |
 | `app.appStoreUrl`, `app.googlePlayUrl` | Mağaza bağlantıları (aşağıya bakın) |
 
 Mağaza incelemesine göndermeden önce `npm run build` çıktısında uyarı kalmadığından emin olun.

@@ -1,10 +1,15 @@
 # Serenity Cafe — Yönetim Paneli
 
+> Panel, tanıtım sitesiyle aynı projededir (`serentycafe-landing`). Kaynak bu `panel/` klasöründedir;
+> yayında **`/serenity-p/`** adresinde açılır (ör. `https://serenitycafetr.com/serenity-p/`).
+> Tüm komutlar `serentycafe-landing` kökünden çalıştırılır. Aşağıdaki sayfa yolları (`/kasa`, `/qr-ekran` …)
+> bu adrese göredir: `/serenity-p/kasa/`, `/serenity-p/qr-ekran/`.
+
 Serenity Cafe (Harbiye, Defne / Hatay) sadakat uygulamasının web yönetim paneli.
 Kasa QR ekranı, müşteri ekranı, müşteriler, sadakat, menü, kampanyalar, içerik, Günün Çarkı, oyunlar,
 bildirimler, görüş & öneri, yasal metinler, ayarlar ve panel kullanıcıları buradan yönetilir.
 
-- **Teknoloji:** Vite + React 18 + react-router 6 + @supabase/supabase-js + lucide-react + qrcode
+- **Teknoloji:** Vite + React 19 + react-router 6 + @supabase/supabase-js + lucide-react + qrcode
 - **Arka uç:** `serentycafe-app/supabase` (migrations, edge functions). Panel yalnız bu sözleşmeyi kullanır;
   veritabanı tarafında değişiklik gerekmez.
 - **Fontlar:** Playfair Display + Manrope, `public/fonts` altında barındırılır (OFL lisansları aynı klasörde).
@@ -12,18 +17,18 @@ bildirimler, görüş & öneri, yasal metinler, ayarlar ve panel kullanıcılar�
 ## Kurulum
 
 ```bash
-cd serentycafe-admin
-cp .env.example .env        # VITE_SUPABASE_ANON_KEY değerini doldur
+cd serentycafe-landing
+cp .env.example .env.local  # VITE_SUPABASE_ANON_KEY değerini doldur
 npm install
-npm run dev                 # http://localhost:5173
+npm run dev:panel           # http://localhost:5173/serenity-p/
 ```
 
 Diğer komutlar:
 
 | Komut | Ne yapar |
 | --- | --- |
-| `npm run build` | Üretim paketini `dist/` klasörüne çıkarır |
-| `npm run preview` | Üretim paketini yerelde sunar (http://localhost:4173) |
+| `npm run build` | Siteyi `dist/`, ardından paneli `dist/serenity-p/` klasörüne derler |
+| `npm run build:panel` | Yalnız paneli derler (`vite.panel.config.ts`) |
 | `npm run check:rpc` | Paneldeki her `rpc()`, `from()`, CRUD sütunu ve edge function çağrısını `../serentycafe-app/supabase` ile karşılaştırır |
 
 `check:rpc` farklı bir yoldaki şemaya karşı da çalışır: `SUPABASE_DIR=/yol/supabase npm run check:rpc`.
@@ -53,12 +58,13 @@ update public.profiles set role = 'admin' where email = 'ornek@alanadi.com';
 
 ## Vercel'e yayın
 
-1. Vercel'de yeni proje → bu depoyu seç.
-2. **Root Directory:** `serentycafe-admin`
-3. Framework: Vite (Build: `npm run build`, Output: `dist`) — otomatik algılanır.
-4. **Environment Variables:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
-5. `vercel.json` SPA yönlendirmesini (`/qr-ekran` dahil) ve güvenlik başlıklarını
-   (CSP `script-src 'self'`, `X-Frame-Options: DENY`, HSTS, `X-Robots-Tag: noindex`) ayarlar.
+Panel, sitenin Vercel projesiyle birlikte yayınlanır (ayrı proje gerekmez):
+
+1. Vercel projesinin **Root Directory** değeri `serentycafe-landing`.
+2. **Environment Variables:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (yalnız panel kullanır).
+3. `vercel.json`, `/serenity-p/*` adreslerini panelin `index.html` dosyasına yönlendirir ve panele özel güvenlik
+   başlıklarını (CSP `script-src 'self'`, `X-Frame-Options: DENY`, HSTS, `X-Robots-Tag: noindex`) ekler.
+   Sitenin sıkı CSP'si (`connect-src 'self'`) panele uygulanmaz; panel Supabase'e bağlanabilir.
 
 ### Edge function CORS — `PANEL_ORIGINS`
 
@@ -66,7 +72,7 @@ update public.profiles set role = 'admin' where email = 'ornek@alanadi.com';
 Panelin yayın adresini Supabase secret olarak ekle (virgülle ayrılmış, sonda `/` olmadan):
 
 ```bash
-supabase secrets set PANEL_ORIGINS="https://panel.serenitycafe.com.tr,http://localhost:5173,http://localhost:4173"
+supabase secrets set PANEL_ORIGINS="https://serenitycafetr.com,http://localhost:5173"
 ```
 
 Tanımlı değilse yalnız `http://localhost:5173` ve `http://localhost:4173` kabul edilir; canlı panelde
@@ -112,7 +118,7 @@ Ayar anahtarlarının modülü `public.setting_module()` ile belirlenir: `loyalt
 
 ## Notlar
 
-- Yasal metinlerin kanonik kopyaları `serentycafe-landing` web sitesindedir; panelde yapılan değişikliği
+- Yasal metinlerin kanonik kopyaları aynı projedeki web sitesindedir (`src/content/legal`); panelde yapılan değişikliği
   siteye de taşı. Koşullarda esaslı değişiklikte `legal.terms_version` değerini artır — uygulama yeniden onay ister.
 - Alkollü içecek ve tütün ürünleri (bira, nargile vb.) çarkta, kampanyada ya da bildirimde ödül/promosyon olarak
   kullanılamaz (4207 sayılı Kanun, mağaza kuralları).

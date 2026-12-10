@@ -84,6 +84,8 @@ function legal(): Plugin {
 
 export default defineConfig(({ isSsrBuild }) => ({
   plugins: [react(), tailwindcss(), legal()],
+  // 5173 yönetim paneline (npm run dev:panel) ayrıldı: edge function CORS varsayılanı o portu tanır.
+  server: { port: 5174 },
   build: {
     outDir: "dist",
     assetsDir: "_app",

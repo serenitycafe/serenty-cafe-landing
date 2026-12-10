@@ -15,7 +15,7 @@
 export default {
   // Alan adı henüz teyit edilmedi. Değişirse burada güncelleyin
   // (canonical, sitemap, OG etiketleri ve yasal metinler buradan beslenir).
-  siteUrl: "https://serenitycafe.com.tr",
+  siteUrl: "https://serenitycafetr.com",
 
   // Uygulama bilgileri
   app: {
@@ -41,7 +41,7 @@ export default {
     taxOffice: null,
     taxNumber: null,
     mersis: null, // MERSİS no; şahıs işletmesiyse "" yazın
-    email: null, // KVKK başvuruları ve hesap silme talepleri bu adrese gelir (ör. kvkk@serenitycafe.com.tr)
+    email: null, // KVKK başvuruları ve hesap silme talepleri bu adrese gelir (ör. kvkk@serenitycafetr.com)
     kep: null, // KEP adresi; yoksa "" yazın
     phone: "0551 706 31 31",
   },
