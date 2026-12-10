@@ -32,12 +32,12 @@ export function LoyaltySection() {
   return (
     <section className="content-card">
       <div className="content-head">
-        <h2>Huzur Kartı</h2>
+        <h2>Sadakat Sistemi</h2>
         <div className="content-actions">{f.canEdit && <SaveButton saving={f.saving} onClick={() => f.save("Sadakat ayarları")} />}</div>
       </div>
 
       <p className="hint">
-        Her kahve bir <b>yaprak</b>; kart dolunca bir kahve bizden. Değişiklik <b>anında</b> geçerli olur; uygulamanın
+        <b>Huzur Kartı:</b> her kahve bir <b>yaprak</b>; kart dolunca bir kahve bizden. Değişiklik <b>anında</b> geçerli olur; uygulamanın
         güncellenmesi gerekmez.
       </p>
       {!f.canEdit && <ReadOnlyNote keys={LOYALTY_FIELDS.map((x) => x.key)} />}

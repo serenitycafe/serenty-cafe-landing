@@ -59,8 +59,8 @@
 .st-hours { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .st-hours-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
 .st-hours-row input {
-  width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px;
-  background: var(--panel); color: var(--ink); font-size: 14px;
+  width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px;
+  background: var(--inset); color: var(--ink); font-size: 15px; font-family: inherit;
 }
 .st-hours-row input:focus { outline: none; border-color: var(--accent); }
 .st-hours-add { align-self: flex-start; }

@@ -80,7 +80,8 @@ export default function AuditLog() {
 
   const names = { ...(opts.data?.names || {}), ...(q.data?.names || {}) };
   const rows = q.data?.rows || [];
-  const total = q.data?.total || 0;
+  // count başlığı okunamazsa (ör. CORS) en az sayfadaki satır kadar say.
+  const total = Math.max(q.data?.total || 0, page * PAGE + rows.length);
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const hasFilters = action || actor || target;
   const toggle = (id) => setOpen((o) => ({ ...o, [id]: !o[id] }));
