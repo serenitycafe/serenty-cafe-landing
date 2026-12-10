@@ -96,11 +96,13 @@ export function fillPlaceholders(markdown, config = siteConfig) {
 
 /**
  * Tüm yasal belgeleri yükler.
- * @param {{ config?: object, dir?: string }} [options]
+ * @param {{ config?: object, dir?: string, fill?: boolean }} [options]
+ *   fill=false → {{...}} yer tutucuları olduğu gibi kalır (veritabanına şablon olarak yazmak için;
+ *   Supabase'de public.legal_fill() doldurur).
  * @returns {{ slug: string, title: string, version: string, updated: string, markdown: string }[]}
- *   updated: "YYYY-MM-DD"; markdown: yer tutucuları doldurulmuş CommonMark gövdesi (frontmatter hariç)
+ *   updated: "YYYY-MM-DD"; markdown: CommonMark gövdesi (frontmatter hariç)
  */
-export function loadLegalDocs({ config = siteConfig, dir = LEGAL_DIR } = {}) {
+export function loadLegalDocs({ config = siteConfig, dir = LEGAL_DIR, fill = true } = {}) {
   const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
   const docs = files.map((file) => {
     const { data, body } = parseFrontmatter(readFileSync(join(dir, file), "utf8"), file);
@@ -114,7 +116,7 @@ export function loadLegalDocs({ config = siteConfig, dir = LEGAL_DIR } = {}) {
       title: data.title,
       version: String(data.version),
       updated: data.updated,
-      markdown: fillPlaceholders(body, config).trim() + "\n",
+      markdown: (fill ? fillPlaceholders(body, config) : body).trim() + "\n",
     };
   });
   const rank = (s) => (LEGAL_ORDER.includes(s) ? LEGAL_ORDER.indexOf(s) : LEGAL_ORDER.length);
