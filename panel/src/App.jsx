@@ -71,8 +71,8 @@ function MissingConfig() {
         <p className="sub">
           <code>VITE_SUPABASE_URL</code> ve <code>VITE_SUPABASE_ANON_KEY</code> ortam değişkenleri tanımlı değil.
           <br />
-          Yerelde <code>.env.example</code> dosyasını <code>.env</code> olarak kopyalayıp doldurun; Vercel'de
-          proje ayarlarına (Environment Variables) ekleyip yeniden dağıtın.
+          Yerelde <code>.env.example</code> dosyasını <code>.env</code> olarak kopyalayıp doldurun; Cloudflare'de
+          Workers &amp; Pages → proje → Settings → Build → Variables and secrets bölümüne ekleyip yeniden dağıtın.
         </p>
       </div>
     </div>
