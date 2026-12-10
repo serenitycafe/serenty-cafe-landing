@@ -113,8 +113,7 @@ export async function mediaGc(request, env) {
   }
 
   if (report.aborted) {
-    // Adaylar yine de güncellenir ama silinecek olanlar aday olarak kalır (tarihleri korunur).
-    for (const o of toDelete) candidates[o.key] = prev[o.key];
+    report.marked = 0; // durdurulan bakım durumu değiştirmez: adaylar ve tarihleri olduğu gibi kalır
   } else if (!dryRun) {
     for (let i = 0; i < toDelete.length; i += 1000) await env.MEDIA.delete(toDelete.slice(i, i + 1000).map((o) => o.key));
     report.deleted = toDelete.length;
@@ -123,7 +122,7 @@ export async function mediaGc(request, env) {
     report.would_delete = toDelete.map((o) => o.key);
   }
 
-  if (!dryRun) {
+  if (!dryRun && !report.aborted) {
     await env.MEDIA.put(STATE_KEY, JSON.stringify({ updated: report.at, candidates }), { httpMetadata: { contentType: "application/json" } });
   }
   await env.MEDIA.put(REPORT_KEY, JSON.stringify(report, null, 2), { httpMetadata: { contentType: "application/json" } });
