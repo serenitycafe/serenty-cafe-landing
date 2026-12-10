@@ -3,7 +3,6 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { LEGAL_DIR, loadLegalDocs, missingConfigFields } from "./scripts/legal.mjs";
 import { renderMarkdown } from "./scripts/markdown.mjs";
-import { vercelInSync } from "./scripts/vercel-redirects.mjs";
 import config from "./site.config.mjs";
 
 const VIRTUAL = "virtual:legal-docs";
@@ -19,7 +18,7 @@ function loudWarning(lines: string[]) {
 /**
  * Yasal metinler: src/content/legal/*.md → (scripts/legal.mjs ile yer tutucular doldurulur)
  * → HTML (scripts/markdown.mjs). Sayfalar `virtual:legal-docs` modülünden okur.
- * Ayrıca build başında eksik config alanlarını ve vercel.json eşitliğini denetler.
+ * Ayrıca build başında eksik config alanlarını denetler.
  */
 function legal(): Plugin {
   let ssr = false;
@@ -44,12 +43,6 @@ function legal(): Plugin {
         loudWarning([
           "BİLGİ: Mağaza bağlantıları eksik (app.appStoreUrl / app.googlePlayUrl).",
           "Düğmeler \"Yakında\" gösterir; /app-download → /uygulama/ yönlenir.",
-        ]);
-      }
-      if (!vercelInSync()) {
-        loudWarning([
-          "UYARI: vercel.json /app-download kuralları site.config.mjs ile aynı değil.",
-          "Düzeltmek için: npm run sync:vercel",
         ]);
       }
     },

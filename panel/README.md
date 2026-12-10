@@ -56,15 +56,15 @@ update public.profiles set role = 'admin' where email = 'ornek@alanadi.com';
 3. Bu hesapla panele giriş yap. Diğer personeli **Panel kullanıcıları** sayfasından ekle
    (şifre en az 10 karakter; büyük harf, küçük harf ve rakam).
 
-## Vercel'e yayın
+## Yayın (Cloudflare Workers)
 
-Panel, sitenin Vercel projesiyle birlikte yayınlanır (ayrı proje gerekmez):
+Panel, sitenin Cloudflare Worker'ıyla (`serenty-landing`) birlikte yayınlanır; ayrı proje gerekmez.
+Kurulum adımları için üst klasördeki `README.md` → "Cloudflare Workers'a yayınlama" bölümüne bakın.
 
-1. Vercel projesinin **Root Directory** değeri `serentycafe-landing`.
-2. **Environment Variables:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (yalnız panel kullanır).
-3. `vercel.json`, `/serenity-p/*` adreslerini panelin `index.html` dosyasına yönlendirir ve panele özel güvenlik
-   başlıklarını (CSP `script-src 'self'`, `X-Frame-Options: DENY`, HSTS, `X-Robots-Tag: noindex`) ekler.
-   Sitenin sıkı CSP'si (`connect-src 'self'`) panele uygulanmaz; panel Supabase'e bağlanabilir.
+- `VITE_SUPABASE_URL` ve `VITE_SUPABASE_ANON_KEY` **derleme** değişkeni olarak tanımlanmalıdır (Workers Builds → Settings → Build).
+- `worker/index.js`, `/serenity-p/*` adreslerini panelin `index.html` dosyasına düşürür ve panele özel güvenlik
+  başlıklarını (CSP `script-src 'self'`, `X-Frame-Options: DENY`, HSTS, `X-Robots-Tag: noindex`) ekler.
+  Sitenin sıkı CSP'si (`connect-src 'self'`) panele uygulanmaz; panel Supabase'e bağlanabilir.
 
 ### Edge function CORS — `PANEL_ORIGINS`
 

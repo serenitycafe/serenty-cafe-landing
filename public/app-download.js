@@ -1,4 +1,4 @@
-// /app-download/ yedek sayfası: telefonu tanıyıp mağazaya yönlendirir (vercel.json kurallarının yedeği).
+// /app-download/ sayfası: telefonu tanıyıp mağaza uygulamasına yönlendirir.
 (function () {
   var el = document.getElementById("stores");
   if (!el) return;

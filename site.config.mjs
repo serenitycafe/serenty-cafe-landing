@@ -13,7 +13,7 @@
 // =============================================================================
 
 export default {
-  // Alan adı henüz teyit edilmedi. Değişirse burada güncelleyin
+  // Alan adı. Değişirse burada güncelleyin
   // (canonical, sitemap, OG etiketleri ve yasal metinler buradan beslenir).
   siteUrl: "https://serenitycafetr.com",
 
@@ -23,7 +23,7 @@ export default {
     iosBundleId: "com.serenitycafe.app",
     androidPackage: "com.serenitycafe.app",
     // Mağaza bağlantıları henüz yok. null iken düğmeler "Yakında" yazar ve
-    // /app-download → /uygulama/ yönlenir. Doldurduktan sonra: `npm run sync:vercel`
+    // /app-download → /uygulama/ yönlenir. Doldurduktan sonra `npm run build` yeterli.
     // Örnek: "https://apps.apple.com/tr/app/serenity-cafe/id1234567890"
     appStoreUrl: null,
     // Örnek: "https://play.google.com/store/apps/details?id=com.serenitycafe.app"

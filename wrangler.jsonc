@@ -1,0 +1,18 @@
+// Cloudflare Workers yayını: tanıtım sitesi (/) + yönetim paneli (/serenity-p/).
+// Derleme: `npm run build` → dist/ (site) ve dist/serenity-p/ (panel). Yayın: `npx wrangler deploy`.
+// Panelin Supabase değişkenleri (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) DERLEME sırasında gerekir:
+// Workers Builds → Settings → Build → Variables and secrets.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "serenty-landing",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-10",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/serenity-p", "/serenity-p/*"]
+  },
+  "observability": { "enabled": true }
+}

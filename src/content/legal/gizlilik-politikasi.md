@@ -76,7 +76,7 @@ Verilerinizi **satmayız** ve reklam amaçlı paylaşmayız. Yalnızca hizmeti s
 - **Expo (650 Industries, Inc.)** — push bildirimlerinin cihazınıza iletilmesi (bildirim jetonu ve bildirim içeriği).
 - **Apple Inc.** — Apple ile Giriş Yap, iOS bildirim altyapısı (APNs) ve App Store üzerinden dağıtım.
 - **Google LLC** — Google ile Oturum Aç, Android bildirim altyapısı (Firebase Cloud Messaging) ve Google Play üzerinden dağıtım.
-- **Vercel Inc.** — bu web sitesinin ve kafe yönetim panelinin barındırılması.
+- **Cloudflare, Inc.** — bu web sitesinin ve kafe yönetim panelinin barındırılması ve içerik dağıtım ağı (CDN).
 
 Bunların dışında verilerinizi yalnızca kanunen yetkili kamu kurum ve kuruluşlarına (ör. mahkemeler, savcılıklar, Kişisel Verileri Koruma Kurumu) hukuka uygun bir talep olduğunda paylaşırız.
 
@@ -124,7 +124,7 @@ Hangi verilerin silindiği ve hangilerinin ne kadar saklandığı [Hesap Silme](
 
 ## 14. Web sitesi ve çerezler
 
-Bu web sitesi çerez kullanmaz, ziyaretçi analitiği veya reklam izleyicisi içermez ve yazı tiplerini kendi sunucusundan yükler. Barındırma sağlayıcımız Vercel, güvenlik ve hizmetin işletilmesi için sunucu kayıtları (IP adresi, tarayıcı bilgisi, istek zamanı) tutar. Ayrıntılar: [Çerez Politikası](/cerez-politikasi/).
+Bu web sitesi çerez kullanmaz, ziyaretçi analitiği veya reklam izleyicisi içermez ve yazı tiplerini kendi sunucusundan yükler. Barındırma sağlayıcımız Cloudflare, güvenlik ve hizmetin işletilmesi için sunucu kayıtları (IP adresi, tarayıcı bilgisi, istek zamanı) tutar. Ayrıntılar: [Çerez Politikası](/cerez-politikasi/).
 
 ## 15. Değişiklikler
 

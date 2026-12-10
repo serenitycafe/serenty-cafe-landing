@@ -67,10 +67,9 @@ Mağaza incelemesine göndermeden önce `npm run build` çıktısında uyarı ka
 Bağlantılar `null` iken düğmeler **"Yakında"** yazar ve `/app-download` → `/uygulama/` yönlenir. Uygulama yayımlanınca:
 
 1. `site.config.mjs` → `app.appStoreUrl` ve `app.googlePlayUrl` alanlarını doldurun.
-2. `npm run sync:vercel` çalıştırın: `vercel.json` içindeki `/app-download` kuralları (Android → Play Store uygulaması, iPhone → App Store) yeniden üretilir.
-3. `npm run build` ile kontrol edin; `vercel.json` ile config uyuşmazsa build uyarı verir.
+2. `npm run build` ile yeniden derleyin. `/app-download/` sayfası telefonu tanıyıp mağaza uygulamasına yönlendirir (`public/app-download.js`).
 
-Mağaza formlarına verilecek adresler (alan adı teyit edildikten sonra):
+Mağaza formlarına verilecek adresler:
 
 - Gizlilik politikası URL'si (App Store ve Google Play): `https://<alan-adı>/gizlilik-politikasi/`
 - Hesap silme URL'si (Google Play → Veri güvenliği): `https://<alan-adı>/hesap-silme/`
@@ -112,24 +111,34 @@ const docs = loadLegalDocs();
 
 Ayrıca `missingConfigFields()`, `fillPlaceholders(markdown)`, `parseFrontmatter(source)`, `LEGAL_DIR`, `LEGAL_ORDER` dışa aktarılır. `loadLegalDocs({ config, dir })` ile farklı bir config veya klasör verilebilir.
 
-## Vercel'e yayınlama
+## Cloudflare Workers'a yayınlama
 
-1. Projeyi Vercel'e ekleyin (Git deposundan içe aktarın).
-2. **Root Directory:** `serentycafe-landing`
-3. Framework Preset: **Other** (ayarlar `vercel.json`'dan gelir: `npm run build`, çıktı `dist`, `cleanUrls`, `trailingSlash`).
-4. Ortam değişkeni veya gizli anahtar gerekmez.
-5. Alan adını Vercel → Domains bölümünden bağlayın ve `site.config.mjs` → `siteUrl` ile aynı olduğundan emin olun.
+Site ve panel tek Worker'dır (`serenty-landing`). Ayarlar `wrangler.jsonc` dosyasındadır.
 
-`vercel.json` güvenlik başlıklarını (HSTS, CSP, X-Frame-Options, Permissions-Policy, nosniff, Referrer-Policy) ve önbellek kurallarını içerir. Not: `vite preview` bilinmeyen adreslerde ana sayfayı döndürür; Vercel'de ise `404.html` gösterilir.
+Git bağlantılı yayın (Workers Builds) → Worker → **Settings → Build**:
+
+1. **Root directory:** `serentycafe-landing` (depo kökü bu klasörse boş bırakın)
+2. **Build command:** `npm run build`
+3. **Deploy command:** `npx wrangler deploy`
+4. **Build variables:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (yalnız panel kullanır; derleme sırasında pakete girer, çalışma zamanı değişkeni olarak eklemek yetmez).
+5. **Domains & Routes:** `serenitycafetr.com` ve `www.serenitycafetr.com` (alan adı `site.config.mjs` → `siteUrl` ile aynı olmalı).
+
+Elle yayın: `npx wrangler login`, ardından `npm run deploy`. Yerelde Cloudflare davranışıyla deneme: `npm run build && npm run cf:dev`.
+
+- Sitenin güvenlik ve önbellek başlıkları `public/_headers` dosyasındadır (HSTS, CSP, X-Frame-Options, Permissions-Policy, nosniff, Referrer-Policy).
+- `/serenity-p` istekleri `worker/index.js` kodundan geçer: bilinmeyen panel adresleri panelin `index.html`'ine düşer, panele kendi güvenlik başlıkları (Supabase bağlantısına izin veren CSP, `X-Robots-Tag: noindex`) eklenir.
+- Bulunamayan site adreslerinde `404.html` gösterilir.
 
 ## Dosya yapısı
 
 ```
 site.config.mjs            işletme, şirket, uygulama ve menü bilgileri (tek kaynak)
-vercel.json                yönlendirmeler, güvenlik başlıkları
+wrangler.jsonc             Cloudflare Worker ayarları
+worker/index.js            panel (/serenity-p) yönlendirmesi ve başlıkları
+public/_headers            sitenin güvenlik ve önbellek başlıkları
 scripts/legal.mjs          yasal metin yükleyici (site + mobil seed)
 scripts/markdown.mjs       bağımlılıksız Markdown → HTML
-scripts/vercel-redirects.mjs  /app-download kuralları (npm run sync:vercel)
+scripts/store-links.mjs    mağaza bağlantıları (/app-download)
 scripts/prerender.mjs      sayfaları statik HTML'e çevirir
 src/content/legal/*.md     yasal metinler
 src/content/faq.ts         SSS (FAQPage JSON-LD de buradan)

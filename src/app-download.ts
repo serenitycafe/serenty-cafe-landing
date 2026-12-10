@@ -1,7 +1,7 @@
 // /app-download/ — QR kodlar, afişler ve Instagram biyografisi için tek bağlantı.
-// Telefonlar Vercel'de (vercel.json) mağazaya yönlenir; bu sayfa masaüstü ve yerel önizleme için
-// yedektir. Mağaza bağlantıları yokken /uygulama/ sayfasına geçer.
-import { storeLinks } from "../scripts/vercel-redirects.mjs";
+// Telefonlar bu sayfadaki küçük betikle (public/app-download.js) mağaza uygulamasına yönlenir;
+// masaüstünde iki mağaza düğmesi görünür. Mağaza bağlantıları yokken /uygulama/ sayfasına geçer.
+import { storeLinks } from "../scripts/store-links.mjs";
 import { app, business } from "./site";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");

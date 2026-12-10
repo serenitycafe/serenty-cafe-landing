@@ -13,8 +13,9 @@
     "build:panel": "vite build -c vite.panel.config.ts",
     "preview": "vite preview --port 4173",
     "legal:check": "node scripts/legal.mjs",
-    "sync:vercel": "node scripts/vercel-redirects.mjs --write",
-    "check:rpc": "node scripts/check-rpc.mjs"
+    "check:rpc": "node scripts/check-rpc.mjs",
+    "deploy": "npm run build && wrangler deploy",
+    "cf:dev": "wrangler dev"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.2.0",
@@ -34,6 +35,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.3.1"
+    "vite": "^8.3.1",
+    "wrangler": "^4.173.1"
   }
 }

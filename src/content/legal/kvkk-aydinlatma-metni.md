@@ -67,7 +67,7 @@ Hizmeti sunabilmek için kişisel verileriniz, veri işleyen sıfatıyla çalı�
 - **650 Industries, Inc. (Expo)** (ABD) — push bildirimlerinin iletilmesi; bildirim jetonu, cihaz platformu ve bildirim içeriği.
 - **Apple Inc.** (ABD) — Apple ile Giriş Yap ve Apple Push Notification service (APNs); hesap kimliği, bildirim jetonu ve içeriği.
 - **Google LLC** (ABD) — Google ile Oturum Aç ve Firebase Cloud Messaging (FCM); hesap kimliği, bildirim jetonu ve içeriği.
-- **Vercel Inc.** (ABD) — web sitesinin ve yönetim panelinin barındırılması; sunucu kayıtları ve panel üzerinden görüntülenen veriler.
+- **Cloudflare, Inc.** (ABD) — web sitesinin ve yönetim panelinin barındırılması ve içerik dağıtım ağı; sunucu kayıtları ve panel üzerinden görüntülenen veriler.
 
 Bu aktarımlar, 7499 sayılı Kanun ile değişik Kanun'un 9. maddesi uyarınca; aktarılan ülke hakkında Kurul'un yeterlilik kararı bulunmaması nedeniyle, **Kurul'ca ilan edilen standart sözleşmelerin** imzalanması ve imzadan itibaren beş iş günü içinde Kurum'a bildirilmesi suretiyle, Kanun'un 5. maddesindeki işleme şartlarından birine dayanılarak ve Kanun'un 9. maddesinde öngörülen uygun güvenceler sağlanarak yapılır.
 
