@@ -33,3 +33,24 @@
 @media (max-width: 760px) {
   .lg-var-grid { grid-template-columns: 1fr; }
 }
+
+/* Yerleşim: kaynak + önizleme sabit yükseklikte, kendi içinde kayar. Uzun metinde sayfa uzamaz,
+   Değişkenler bölümü editörün hemen altında kalır. */
+.legal-editor .md-code,
+.legal-editor .md-split > .md-preview {
+  height: clamp(300px, 52vh, 520px); min-height: 0; overflow: auto; resize: none;
+}
+.legal-editor .md-split > .md-preview .md-doc-head {
+  position: sticky; top: -1px; z-index: 1; background: var(--panel);
+}
+.lg-bottom {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; align-items: start;
+}
+.lg-bottom > .content-section { margin-top: 0; }
+.lg-bottom .lg-var-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1100px) {
+  .lg-bottom { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .legal-editor .md-code, .legal-editor .md-split > .md-preview { height: 320px; }
+}

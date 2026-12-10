@@ -146,17 +146,53 @@ body {
 .spinner { width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Login */
-.login-wrap { min-height: 100dvh; display: grid; place-items: center; padding: 24px;
-  background: radial-gradient(120% 90% at 50% -10%, var(--brand), #142B16); }
-.login { width: min(92vw, 400px); background: var(--panel); border: 1px solid var(--line);
-  border-radius: 20px; padding: 30px 26px; }
-.login h1 { font-size: 20px; margin-bottom: 4px; }
-.login .sub { color: var(--dim); font-size: 14px; margin-bottom: 18px; }
-.login label { display: block; font-size: 12px; color: var(--dim); margin: 12px 0 6px;
-  text-transform: uppercase; letter-spacing: 0.08em; }
-.login input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
-  background: var(--inset); color: var(--ink); font-size: 16px; }
+/* Login — solda görsel, sağda form */
+.login-wrap { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(420px, 1fr);
+  background: var(--bg); }
+.login-hero { position: relative; overflow: hidden; background-size: cover; background-position: center;
+  display: flex; flex-direction: column; justify-content: space-between; padding: 36px 44px; color: #fff; }
+.login-hero-shade { position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(14, 33, 18, 0.55) 0%, rgba(14, 33, 18, 0.15) 38%, rgba(14, 33, 18, 0.88) 100%),
+    linear-gradient(90deg, rgba(var(--brand-rgb), 0.35), transparent 60%); }
+.login-hero > :not(.login-hero-shade) { position: relative; }
+.login-hero-top { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 17px; letter-spacing: 0.01em; }
+.login-hero-logo { width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255,255,255,0.65); }
+.login-hero-copy { max-width: 460px; }
+.login-hero-copy h2 { font-size: clamp(26px, 2.6vw, 36px); line-height: 1.15; font-weight: 800; letter-spacing: -0.02em;
+  margin-bottom: 12px; text-wrap: balance; }
+.login-hero-copy p { font-size: 15px; line-height: 1.5; color: rgba(255,255,255,0.82); }
+
+.login-side { display: grid; place-items: center; padding: 40px 24px; }
+.login { width: min(100%, 380px); }
+.login-logo { width: 72px; height: 72px; border-radius: 50%; display: block; margin-bottom: 22px;
+  box-shadow: 0 6px 20px rgba(var(--brand-rgb), 0.25); }
+.login h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; }
+.login .sub { color: var(--dim); font-size: 15px; margin-bottom: 26px; }
+.login label { display: block; font-size: 13px; font-weight: 600; color: var(--ink); margin: 16px 0 7px; }
+.login-field { position: relative; display: flex; align-items: center; }
+.login-field > svg { position: absolute; left: 14px; color: var(--dim); pointer-events: none; }
+.login-field input { width: 100%; padding: 13px 44px 13px 42px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); font-size: 16px; transition: border-color .15s, box-shadow .15s; }
+.login-field input::placeholder { color: var(--dim); opacity: 0.7; }
+.login-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(var(--brand-rgb), 0.14); }
+.login-eye { position: absolute; right: 8px; width: 32px; height: 32px; display: grid; place-items: center;
+  border: none; background: transparent; color: var(--dim); border-radius: 8px; cursor: pointer; }
+.login-eye:hover { color: var(--ink); background: var(--inset); }
+.login-btn { display: flex; align-items: center; justify-content: center; gap: 9px; margin-top: 26px;
+  box-shadow: 0 8px 22px rgba(var(--brand-rgb), 0.28); transition: transform .12s, box-shadow .12s; }
+.login-btn:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 10px 26px rgba(var(--brand-rgb), 0.34); }
+.login-spin { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.45); border-top-color: #fff;
+  border-radius: 50%; animation: spin 0.8s linear infinite; }
+.login .status { text-align: center; }
+.login-foot { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px;
+  color: var(--dim); text-align: center; line-height: 1.5; }
+@media (max-width: 900px) {
+  .login-wrap { grid-template-columns: 1fr; grid-template-rows: 220px 1fr; }
+  .login-hero { padding: 22px 24px; }
+  .login-hero-copy p { display: none; }
+  .login-hero-copy h2 { font-size: 22px; margin-bottom: 0; }
+  .login-logo { display: none; }
+}
 .btn { margin-top: 20px; width: 100%; padding: 13px; border: none; border-radius: 13px;
   background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 16px; cursor: pointer; }
 .btn:disabled { opacity: 0.6; cursor: default; }
@@ -2790,8 +2826,7 @@ html, body { overflow-x: hidden; }
    Yükseklik çok az; alta yapışan modal ekranın tamamını kaplamasın. */
 @media (max-height: 480px) and (max-width: 900px) {
   .modal, .modal-lg { max-height: 96dvh; }
-  .login-wrap { padding: 12px; }
-  .login { padding: 20px 18px; }
+  .login-side { padding: 28px 18px; }
 }
 
 /* --- Yazdırma ------------------------------------------------------------- */
@@ -4067,7 +4102,11 @@ html, body { overflow-x: hidden; }
 .mini-btn svg { vertical-align: -2px; }
 
 /* Ayarlar — tek satır ana sekmeler + grup içi alt sekmeler */
-.rv-tabs.st-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 12px; }
+/* Serenity'de 3 ek sekme (Şirket & Site, Denetim Kaydı, Gelişmiş) var: masaüstünde kesilmesin diye satır kırılır. */
+.rv-tabs.st-tabs { flex-wrap: wrap; margin-bottom: 12px; }
+@media (max-width: 900px) {
+  .rv-tabs.st-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+}
 .rv-tabs.st-tabs::-webkit-scrollbar { display: none; }
 .st-tabs .rv-tab { flex: 0 0 auto; white-space: nowrap; }
 .st-subtabs {
@@ -5354,3 +5393,25 @@ html, body { overflow-x: hidden; }
 .sv-validity-result input[type="date"] { width: 180px; }
 .sv-validity-msg { flex: 1; min-width: 200px; margin: 0 0 10px; font-size: 13px; color: var(--ink); line-height: 1.45; }
 .sv-validity-msg.err { color: var(--danger); }
+
+/* =============================================================================
+   Select'ler — tek tip chevron. Tarayıcının kendi oku kutunun kenarına yapışıyordu
+   (bazı sınıflar sağ boşluğu dar tutuyor). Yerel ok gizlenir; kenardan içeride duran ince bir
+   SVG chevron çizilir (renk --dim; koyu temada açık ton).
+   :not([multiple]):not([size]) özgüllüğü (0,2,1) sınıf kurallarını (.filter-select vb.) geçer;
+   yalnız background-image/position/size/repeat ve padding-right yazılır, zemin rengi korunur.
+   ============================================================================= */
+:root { --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%234D6849' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+[data-theme="dark"] { --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23B7C4B0' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none; -moz-appearance: none; appearance: none;
+  background-image: var(--select-chevron);
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  background-repeat: no-repeat;
+  padding-right: 34px;
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+  cursor: pointer;
+}
+select:not([multiple]):not([size]):disabled { cursor: default; opacity: 0.6; }
+select::-ms-expand { display: none; }

@@ -60,8 +60,10 @@ export const moduleOf = (key) => PANEL_MODULES.find((m) => m.key === key);
  *   { role: "staff", perms: { qr: "edit", … }, … }      → yalnız listelenenler
  *   null                                                → panele erişim yok
  */
-export async function fetchPanelAccess() {
+export async function fetchPanelAccess({ throwOnError = false } = {}) {
   const { data, error } = await supabase.rpc("my_panel_access");
+  // throwOnError: girişte sunucu/yetki hatası "panel yetkisi yok" diye gizlenmesin (ör. EXECUTE izni düşmüşse).
+  if (error && throwOnError) throw Object.assign(new Error(error.message || "Yetki kontrol edilemedi"), { code: error.code });
   if (error || !data?.role) return null;
   const known = new Set(MODULE_KEYS);
   const perms = Object.fromEntries(Object.entries(data.perms || {}).filter(([k]) => known.has(k)));

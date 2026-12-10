@@ -381,6 +381,8 @@ export default function LegalPanel() {
         </>
       )}
 
+      {/* Değişkenler + Onay sürümü yan yana (editörün hemen altında, sayfa kısa kalsın) */}
+      <div className="lg-bottom">
       {/* Değişkenler — company.info */}
       <div className="content-section">
         <div className="content-head">
@@ -458,6 +460,8 @@ export default function LegalPanel() {
             </button>
           )}
         </div>
+      </div>
+
       </div>
 
       {creating && (
