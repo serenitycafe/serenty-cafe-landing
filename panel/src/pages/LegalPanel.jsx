@@ -1,80 +1,139 @@
-import { useEffect, useRef, useState } from "react";
-import { Braces, Info, Plus, Save } from "lucide-react";
-import { errText } from "../lib/api";
-import { useCrud } from "../lib/hooks";
-import { useCan } from "../lib/panelAccess";
-import { fmtDateTime, ID_RE, resolveId } from "../lib/format";
-import MarkdownEditor from "../components/MarkdownEditor.jsx";
-import SettingsForm from "../components/SettingsForm.jsx";
-import { validateCompanyInfo } from "../components/SiteInfo.jsx";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { supabase } from "../lib/supabase";
+import { errText, saveRow } from "../lib/api";
+import { slugify } from "../lib/format";
+import { can, canEditSetting, usePanelAccess } from "../lib/panelAccess";
+import MarkdownEditor from "../components/MarkdownEditorSerenity.jsx";
 import { useToast } from "../components/Toast.jsx";
-import { Empty, ErrorBox, Field, Loading, Modal, PageHead, Pill, Switch, useConfirm } from "../components/ui.jsx";
+import "../styles/LegalPanel.css";
 
 /**
  * Yasal metin değişkenleri — public.legal_fill() ile AYNI liste.
- * [yer tutucu, company.info alanı, etiket, en fazla karakter, boşken ne kullanılır]
+ * [yer tutucu, company.info alanı, etiket, en fazla karakter, boşken metinde ne yazar]
  */
 const VARS = [
-  ["company.legalName", "legalName", "Ticari unvan / ad soyad", 160, "Boşsa metinde “[Ticari unvan girilecek]” yazar"],
-  ["company.tradeName", "tradeName", "İşletme adı", 80, "Boşsa işletme bilgilerindeki ad"],
-  ["company.address", "address", "Açık adres", 240, "Boşsa işletme bilgilerindeki adres"],
-  ["company.email", "email", "E-posta", 120, "KVKK ve hesap silme talepleri"],
-  ["company.phone", "phone", "Telefon", 30, "Boşsa işletme bilgilerindeki telefon"],
-  ["company.taxOffice", "taxOffice", "Vergi dairesi", 80, "Antakya"],
-  ["company.taxNumber", "taxNumber", "Vergi / T.C. kimlik no", 11, "10 veya 11 hane"],
+  ["company.legalName", "legalName", "Ticari unvan / ad soyad", 160, "[Ticari unvan girilecek]"],
+  ["company.tradeName", "tradeName", "İşletme adı", 80, "[İşletme adı girilecek]"],
+  ["company.address", "address", "Açık adres", 240, "[Açık adres girilecek]"],
+  ["company.email", "email", "E-posta", 120, "[E-posta adresi girilecek]"],
+  ["company.phone", "phone", "Telefon", 30, "[Telefon numarası girilecek]"],
+  ["company.taxOffice", "taxOffice", "Vergi dairesi", 80, "[Vergi dairesi girilecek]"],
+  ["company.taxNumber", "taxNumber", "Vergi / T.C. kimlik no", 11, "[Vergi numarası girilecek]"],
   ["siteUrl", "siteUrl", "Web sitesi", 120, "https://serenitycafetr.com"],
   ["app.name", "appName", "Uygulama adı", 60, "Serenity Cafe"],
 ];
+// Boşken işletme bilgilerinden (business.info) alınan alanlar
+const BUSINESS_FALLBACK = { tradeName: "name", address: "address", phone: "phone" };
 
-/** Değişkenlerin değerleri (company.info) — her satırda değer girişi + metne ekle. */
-function VariableRows({ value, onChange, disabled, onInsert, canInsert }) {
-  const v = value && typeof value === "object" ? value : {};
-  return (
-    <div className="var-list">
-      {VARS.map(([ph, k, label, max, hint]) => (
-        <div key={ph} className="var-row">
-          <label className="var-meta" htmlFor={`lv-${k}`}>
-            <b>{label}</b>
-            <code>{`{{${ph}}}`}</code>
-          </label>
-          <input
-            id={`lv-${k}`}
-            value={v[k] || ""}
-            maxLength={max}
-            placeholder={hint}
-            disabled={disabled}
-            inputMode={k === "taxNumber" ? "numeric" : k === "email" ? "email" : undefined}
-            onChange={(e) => onChange({ ...v, [k]: k === "taxNumber" ? e.target.value.replace(/\D/g, "") : e.target.value })}
-          />
-          <button type="button" className="mini-btn" onClick={() => onInsert(ph)} disabled={!canInsert} title="İmlecin olduğu yere ekler">
-            <Plus size={13} aria-hidden="true" /> Metne ekle
-          </button>
-        </div>
-      ))}
-    </div>
-  );
+function validateCompany(v) {
+  if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) return "E-posta adresi geçerli değil.";
+  if (v.taxNumber && !/^[0-9]{10,11}$/.test(v.taxNumber)) return "Vergi numarası 10, T.C. kimlik numarası 11 haneli olmalı.";
+  if (v.siteUrl && !/^https:\/\/[^\s/]+/.test(v.siteUrl)) return "Web sitesi adresi https:// ile başlamalı.";
+  return null;
 }
 
-export default function LegalPanel() {
-  const canEdit = useCan("legal", true);
-  const toast = useToast();
-  const confirm = useConfirm();
-  const crud = useCrud("legal_documents", { key: "slug", order: [["sort", true], ["slug", true]] });
-  const [active, setActive] = useState(null);
-  const [draft, setDraft] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const bodyRef = useRef(null);
+function fmt(ts) {
+  if (!ts) return null;
+  try {
+    return new Date(ts).toLocaleString("tr-TR", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return null;
+  }
+}
 
-  // Yer tutucuyu editörde imlecin olduğu yere ekler (seçili metnin yerine geçer).
+const SELECT = "slug, title, body_md, version, is_active, sort, published_at, updated_at";
+
+export default function LegalPanel() {
+  const access = usePanelAccess();
+  const canEdit = can(access, "legal", true);
+  const canEditCompany = canEditSetting(access, "company.info");
+  const canEditTerms = canEditSetting(access, "legal.terms_version");
+
+  const [list, setList] = useState([]); // [{ slug, title, sort }]
+  const [active, setActive] = useState(null);
+  const [docs, setDocs] = useState({}); // slug -> düzenlenen kayıt
+  const [saved, setSaved] = useState({}); // slug -> sunucudaki kayıt
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState({}); // slug -> bool
+  const [creating, setCreating] = useState(false);
+
+  // Değişkenler (company.info) + onay sürümü (legal.terms_version)
+  const [company, setCompany] = useState({});
+  const [companySaved, setCompanySaved] = useState(null);
+  const [business, setBusiness] = useState({});
+  const [companyDirty, setCompanyDirty] = useState(false);
+  const [companySaving, setCompanySaving] = useState(false);
+  const [terms, setTerms] = useState("");
+  const [termsSaved, setTermsSaved] = useState(null);
+  const [termsSaving, setTermsSaving] = useState(false);
+
+  const bodyRef = useRef(null);
+  const toast = useToast();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const docsQ = supabase.from("legal_documents").select(SELECT).order("sort").order("slug");
+    const settingsQ = supabase
+      .from("app_settings")
+      .select("key, value")
+      .in("key", ["company.info", "business.info", "legal.terms_version"]);
+    const [d, s] = await Promise.all([docsQ, settingsQ]);
+    if (!d.error && d.data) {
+      const map = {};
+      d.data.forEach((x) => (map[x.slug] = x));
+      setList(d.data.map((x) => ({ slug: x.slug, title: x.title, sort: x.sort })));
+      setDocs(map);
+      setSaved(map);
+      setDirty({});
+      setActive((a) => (a && map[a] ? a : d.data[0]?.slug || null));
+    } else if (d.error) {
+      toast.error("Yüklenemedi: " + errText(d.error));
+    }
+    if (!s.error && s.data) {
+      const get = (k) => s.data.find((r) => r.key === k);
+      const c = get("company.info")?.value;
+      setCompany(c && typeof c === "object" ? c : {});
+      setCompanySaved(get("company.info") ? true : null);
+      const b = get("business.info")?.value;
+      setBusiness(b && typeof b === "object" ? b : {});
+      const t = get("legal.terms_version");
+      setTerms(t ? String(t.value ?? "") : "");
+      setTermsSaved(t ? String(t.value ?? "") : null);
+      setCompanyDirty(false);
+    }
+    setLoading(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const cur = (active && docs[active]) || { title: "", body_md: "", version: "1.0", is_active: true };
+  const orig = (active && saved[active]) || null;
+
+  function patch(field, value) {
+    if (!active) return;
+    setDocs((prev) => ({ ...prev, [active]: { ...(prev[active] || {}), [field]: value } }));
+    setDirty((d) => ({ ...d, [active]: true }));
+  }
+
+  // Yer tutucuyu imlecin olduğu yere ekler (seçili metnin yerine geçer).
   function insertVar(ph) {
-    if (!draft || !canEdit) return;
+    if (!canEdit || !active) return;
     const token = `{{${ph}}}`;
     const el = bodyRef.current;
-    const text = draft.body_md || "";
+    const text = cur.body_md || "";
     const start = el ? el.selectionStart : text.length;
     const end = el ? el.selectionEnd : text.length;
-    setDraft({ ...draft, body_md: text.slice(0, start) + token + text.slice(end) });
+    patch("body_md", text.slice(0, start) + token + text.slice(end));
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
@@ -82,120 +141,207 @@ export default function LegalPanel() {
     });
   }
 
-  const doc = crud.rows.find((d) => d.slug === active) || null;
-  useEffect(() => {
-    if (!active && crud.rows.length) setActive(crud.rows[0].slug);
-  }, [active, crud.rows]);
-  useEffect(() => {
-    if (doc) setDraft({ title: doc.title, body_md: doc.body_md, version: doc.version, is_active: doc.is_active });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc?.slug, doc?.version, doc?.updated_at, doc?.is_active]);
-
-  const dirty = doc && draft && (draft.title !== doc.title || draft.body_md !== doc.body_md || draft.version !== doc.version || draft.is_active !== doc.is_active);
-  const textChanged = doc && draft && (draft.title !== doc.title || draft.body_md !== doc.body_md);
-
-  async function pick(slug) {
-    if (dirty && !(await confirm({ title: "Kaydedilmemiş değişiklikler", body: "Değişiklikler kaybolacak. Devam edilsin mi?", confirmLabel: "Devam", danger: true }))) return;
-    setActive(slug);
-  }
+  // Önizlemede yer tutucular kaydedilmiş/düzenlenen değerlerle doldurulur (legal_fill ile aynı kural).
+  const fillPreview = useCallback(
+    (md) =>
+      md.replace(/\{\{\s*([A-Za-z.]+)\s*\}\}/g, (m, key) => {
+        const v = VARS.find((x) => x[0] === key);
+        if (!v) return m;
+        const own = String(company?.[v[1]] || "").trim();
+        const fb = BUSINESS_FALLBACK[v[1]] ? String(business?.[BUSINESS_FALLBACK[v[1]]] || "").trim() : "";
+        return own || fb || v[4];
+      }),
+    [company, business]
+  );
 
   async function save() {
-    if (!draft.title.trim()) return toast.error("Başlık zorunlu.");
-    const version = String(draft.version || "").trim();
-    if (!version) return toast.error("Sürüm boş olamaz.");
-    if (
-      textChanged &&
-      !(await confirm({
-        title: "Metin yayımlansın mı?",
-        body:
-          version === doc.version
-            ? `Metin değişti ama sürüm hâlâ v${version}. Önemli bir değişiklikse önce sürümü artır. Yine de yayımlansın mı?`
-            : `Sürüm v${doc.version} → v${version} olacak ve yayın tarihi bugüne güncellenecek. Uygulamada hemen görünür.`,
-        confirmLabel: "Yayımla",
-      }))
-    )
+    if (!active || !orig) return;
+    const title = (cur.title || "").trim();
+    const version = String(cur.version || "").trim();
+    if (!title) {
+      toast.error("Başlık zorunlu.");
       return;
-    setBusy(true);
+    }
+    if (!version) {
+      toast.error("Sürüm boş olamaz.");
+      return;
+    }
+    const textChanged = title !== orig.title || (cur.body_md || "") !== (orig.body_md || "");
+    if (textChanged) {
+      const q =
+        version === orig.version
+          ? `Metin değişti ama sürüm hâlâ ${version}. Önemli bir değişiklikse önce sürümü artır. Yine de yayımlansın mı?`
+          : `Sürüm ${orig.version} → ${version} olacak ve yayın tarihi bugüne güncellenecek. Uygulamada ve sitede hemen görünür. Yayımlansın mı?`;
+      if (!window.confirm(q)) return;
+    }
+    setSaving(true);
     try {
-      const row = await crud.save(
-        { title: draft.title.trim(), body_md: draft.body_md, version, is_active: draft.is_active, ...(textChanged ? { published_at: new Date().toISOString() } : {}) },
-        doc.slug,
+      const row = await saveRow(
+        "legal_documents",
+        { title, body_md: cur.body_md || "", version, is_active: cur.is_active !== false },
+        { key: "slug", original: active }
       );
-      toast.success(textChanged ? `Yayımlandı — sürüm v${row.version}.` : "Kaydedildi.");
+      setDocs((prev) => ({ ...prev, [active]: row }));
+      setSaved((prev) => ({ ...prev, [active]: row }));
+      setList((prev) => prev.map((x) => (x.slug === active ? { ...x, title: row.title } : x)));
+      setDirty((d) => ({ ...d, [active]: false }));
+      toast.success(textChanged ? `${row.title} yayımlandı — sürüm ${row.version}` : `${row.title} kaydedildi`);
     } catch (e) {
-      toast.error(errText(e));
+      toast.error("Kaydedilemedi: " + errText(e));
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
 
-  return (
-    <div className="wrap wide">
-      <PageHead
-        title="Yasal"
-        sub="Kullanım koşulları, gizlilik politikası, KVKK aydınlatma metni ve diğerleri — uygulamada Markdown olarak gösterilir."
-        actions={
-          canEdit && (
-            <button type="button" className="btn-secondary" onClick={() => setCreating(true)}>
-              <Plus size={15} aria-hidden="true" /> Yeni metin
-            </button>
-          )
-        }
-      />
-      <div className="note-box" role="note">
-        <Info size={16} aria-hidden="true" />
-        <span>
-          Burada yayımlanan metin yaklaşık 1 dakika içinde hem uygulamada hem web sitesinde görünür. Şirket bilgilerini metne elle yazma:
-          editörün üstündeki <b>değişkenleri</b> kullan, değerlerini aşağıdaki <b>Değişkenler</b> bölümünden gir. Koşullarda esaslı bir değişiklik
-          yaptıysan <b>Onay sürümü</b>nü artır: uygulama, kullanıcılardan yeniden onay ister.
-        </span>
+  async function saveSetting(key, value, exists) {
+    if (exists) return saveRow("app_settings", { value }, { key: "key", original: key });
+    return saveRow("app_settings", { key, value, is_public: true });
+  }
+
+  async function saveCompany() {
+    const err = validateCompany(company);
+    if (err) {
+      toast.error(err);
+      return;
+    }
+    setCompanySaving(true);
+    try {
+      await saveSetting("company.info", company, companySaved !== null);
+      setCompanySaved(true);
+      setCompanyDirty(false);
+      toast.success("Değişkenler kaydedildi");
+    } catch (e) {
+      toast.error("Kaydedilemedi: " + errText(e));
+    } finally {
+      setCompanySaving(false);
+    }
+  }
+
+  async function saveTerms() {
+    const v = terms.trim();
+    if (!v) {
+      toast.error("Sürüm boş olamaz.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Sözleşme sürümü ${termsSaved || "—"} → ${v} olacak. Uygulama tüm kullanıcılardan koşulları yeniden onaylamasını isteyecek. Devam edilsin mi?`
+      )
+    )
+      return;
+    setTermsSaving(true);
+    try {
+      await saveSetting("legal.terms_version", v, termsSaved !== null);
+      setTermsSaved(v);
+      setTerms(v);
+      toast.success("Onay sürümü güncellendi");
+    } catch (e) {
+      toast.error("Kaydedilemedi: " + errText(e));
+    } finally {
+      setTermsSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="wrap">
+        <div className="page-head">
+          <h1>Yasal Dokümanlar</h1>
+        </div>
+        <div className="skeleton-block" />
       </div>
-      <ErrorBox error={crud.error} onRetry={crud.reload} />
-      {crud.loading && !crud.rows.length ? (
-        <Loading />
-      ) : !crud.rows.length ? (
-        <Empty icon="📄">Henüz yasal metin yok.</Empty>
+    );
+  }
+
+  const published = fmt(orig?.published_at);
+  const updated = fmt(orig?.updated_at);
+
+  return (
+    <div className="wrap">
+      <div className="page-head">
+        <div>
+          <h1>Yasal Dokümanlar</h1>
+          <p className="page-sub">
+            Uygulamadaki ve web sitesindeki yasal metinleri düzenle. Kaydettiğin an uygulamada ve sitede
+            güncellenir. Şirket bilgilerini metne elle yazma: değişkenleri kullan.
+          </p>
+        </div>
+        {canEdit && (
+          <div className="content-actions">
+            <button className="btn-secondary" onClick={() => setCreating(true)}>
+              + Yeni Metin
+            </button>
+          </div>
+        )}
+      </div>
+
+      {list.length === 0 ? (
+        <div className="content-section">
+          <div className="empty">Henüz yasal metin yok.{canEdit ? ' "+ Yeni Metin" ile ekle.' : ""}</div>
+        </div>
       ) : (
-        <div className="legal-layout">
-          <nav className="legal-nav" aria-label="Metinler">
-            {crud.rows.map((d) => (
-              <button key={d.slug} type="button" className={"legal-tab" + (d.slug === active ? " active" : "")} onClick={() => pick(d.slug)} aria-current={d.slug === active ? "page" : undefined}>
-                <b>{d.title}</b>
-                <small>
-                  {d.slug} · v{d.version}
-                  {!d.is_active && " · pasif"}
-                </small>
+        <>
+          {/* Doküman seçimi */}
+          <div className="rv-tabs">
+            {list.map((d) => (
+              <button
+                key={d.slug}
+                className={"rv-tab" + (active === d.slug ? " active" : "")}
+                onClick={() => setActive(d.slug)}
+              >
+                {docs[d.slug]?.title || d.title}
+                {saved[d.slug]?.is_active === false && <span className="lg-off">· pasif</span>}
+                {dirty[d.slug] && <span className="dirty-dot" title="Kaydedilmemiş değişiklik" />}
               </button>
             ))}
-          </nav>
-          {doc && draft && (
-            <div className="legal-editor">
-              <div className="legal-head">
-                <Field label="Başlık" id="lg-title" className="grow">
-                  <input id="lg-title" value={draft.title} maxLength={120} disabled={!canEdit} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
-                </Field>
-                <Field label="Sürüm" id="lg-ver" className="legal-ver">
-                  <input id="lg-ver" value={draft.version || ""} maxLength={20} disabled={!canEdit} onChange={(e) => setDraft({ ...draft, version: e.target.value })} />
-                </Field>
-                <div className="legal-meta">
-                  <Pill cls="info">v{doc.version}</Pill>
-                  <small>{doc.published_at ? `Yayın: ${fmtDateTime(doc.published_at)}` : "Yayımlanmadı"}</small>
-                </div>
+          </div>
+
+          <div className="content-section legal-editor">
+            <div className="legal-meta-row">
+              <div className="field">
+                <label>Başlık</label>
+                <input
+                  value={cur.title || ""}
+                  maxLength={120}
+                  placeholder="ör. Gizlilik Politikası"
+                  disabled={!canEdit}
+                  onChange={(e) => patch("title", e.target.value)}
+                />
               </div>
+              <div className="field" style={{ maxWidth: 140 }}>
+                <label>Sürüm</label>
+                <input
+                  value={cur.version || ""}
+                  maxLength={20}
+                  placeholder="ör. 2.0"
+                  disabled={!canEdit}
+                  onChange={(e) => patch("version", e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label>İçerik</label>
               <MarkdownEditor
-                value={draft.body_md}
-                onChange={(v) => setDraft({ ...draft, body_md: v })}
+                value={cur.body_md || ""}
+                onChange={(text) => patch("body_md", text)}
+                placeholder="Doküman metnini buraya yazın…"
+                header={{ title: cur.title, version: cur.version }}
                 readOnly={!canEdit}
-                placeholder="# Başlık\n\nMetin…"
                 textareaRef={bodyRef}
+                preview={fillPreview}
                 toolbar={
                   canEdit && (
-                    <div className="var-bar" role="group" aria-label="Değişken ekle">
-                      <span className="var-bar-label">
-                        <Braces size={14} aria-hidden="true" /> Değişken ekle
-                      </span>
+                    <div className="lg-var-bar" role="group" aria-label="Değişken ekle">
+                      <span className="lg-var-bar-label">{"{ }"} Değişken ekle</span>
                       {VARS.map(([ph, , label]) => (
-                        <button key={ph} type="button" className="var-chip" onClick={() => insertVar(ph)} title={`{{${ph}}}`}>
+                        <button
+                          key={ph}
+                          type="button"
+                          className="lg-var-chip"
+                          onClick={() => insertVar(ph)}
+                          title={`{{${ph}}} — imlecin olduğu yere ekler`}
+                        >
                           {label}
                         </button>
                       ))}
@@ -203,46 +349,129 @@ export default function LegalPanel() {
                   )
                 }
               />
-              <div className="legal-foot">
-                <Switch label="Uygulamada ve sitede göster" checked={draft.is_active} disabled={!canEdit} onChange={(v) => setDraft({ ...draft, is_active: v })} />
-                {canEdit && (
-                  <button type="button" className="btn-primary" onClick={save} disabled={busy || !dirty}>
-                    <Save size={15} aria-hidden="true" /> {busy ? "Kaydediliyor…" : textChanged ? "Yeni sürümü yayımla" : "Kaydet"}
-                  </button>
-                )}
-              </div>
             </div>
+
+            <div className="legal-actions">
+              {canEdit && (
+                <button className="btn-primary" disabled={saving || !dirty[active]} onClick={save}>
+                  {saving ? "Kaydediliyor…" : dirty[active] ? "Kaydet" : "Kaydedildi ✓"}
+                </button>
+              )}
+              {(published || updated) && (
+                <span className="legal-hint">
+                  {published && `Yayın: ${published}`}
+                  {published && updated && " · "}
+                  {updated && `Son güncelleme: ${updated}`}
+                </span>
+              )}
+              <label className="lg-visible">
+                <span>Uygulamada ve sitede göster</span>
+                <span className="switch">
+                  <input
+                    type="checkbox"
+                    checked={cur.is_active !== false}
+                    disabled={!canEdit}
+                    onChange={(e) => patch("is_active", e.target.checked)}
+                  />
+                  <span className="slider" />
+                </span>
+              </label>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Değişkenler — company.info */}
+      <div className="content-section">
+        <div className="content-head">
+          <h2>
+            Değişkenler
+            {companyDirty && <span className="dirty-dot" title="Kaydedilmemiş değişiklik" />}
+          </h2>
+        </div>
+        <p className="hint">
+          Metindeki {"{{…}}"} yer tutucuları bu değerlerle doldurulur (web sitesinin alt bilgisi ve İletişim
+          sayfası da aynı bilgileri kullanır). Boş bırakılan değer metinde “[… girilecek]” olarak görünür.
+        </p>
+        <div className="lg-var-grid">
+          {VARS.map(([ph, k, label, max, empty]) => (
+            <div key={k} className={"field" + (k === "address" || k === "legalName" || k === "tradeName" ? " span-2" : "")}>
+              <label htmlFor={`lv-${k}`}>
+                {label}
+                <code>{`{{${ph}}}`}</code>
+              </label>
+              <input
+                id={`lv-${k}`}
+                value={company?.[k] || ""}
+                maxLength={max}
+                placeholder={empty}
+                disabled={!canEditCompany}
+                inputMode={k === "taxNumber" ? "numeric" : k === "email" ? "email" : undefined}
+                onChange={(e) => {
+                  const val = k === "taxNumber" ? e.target.value.replace(/\D/g, "") : e.target.value;
+                  setCompany((c) => ({ ...(c || {}), [k]: val }));
+                  setCompanyDirty(true);
+                }}
+              />
+            </div>
+          ))}
+        </div>
+        {canEditCompany && (
+          <div className="lg-sec-actions">
+            <button className="btn-primary" disabled={companySaving || !companyDirty} onClick={saveCompany}>
+              {companySaving ? "Kaydediliyor…" : companyDirty ? "Kaydet" : "Kaydedildi ✓"}
+            </button>
+            <span className="legal-hint">Kaydedince yaklaşık 1 dakikada yansır.</span>
+          </div>
+        )}
+      </div>
+
+      {/* Onay sürümü — legal.terms_version */}
+      <div className="content-section">
+        <div className="content-head">
+          <h2>Onay sürümü</h2>
+        </div>
+        <p className="hint">
+          Kullanıcının onayladığı koşulların sürümü. Bu değer değişince uygulama herkesten koşulları yeniden
+          onaylamasını ister. Koşullarda esaslı bir değişiklik yaptıysan artır.
+        </p>
+        <div className="lg-sec-actions">
+          <div className="field" style={{ maxWidth: 160 }}>
+            <label htmlFor="lg-terms">Geçerli sözleşme sürümü</label>
+            <input
+              id="lg-terms"
+              value={terms}
+              maxLength={20}
+              placeholder="ör. 1.0 → 1.1"
+              disabled={!canEditTerms}
+              onChange={(e) => setTerms(e.target.value)}
+            />
+          </div>
+          {canEditTerms && (
+            <button
+              className="btn-primary"
+              style={{ alignSelf: "flex-end" }}
+              disabled={termsSaving || terms.trim() === (termsSaved ?? "")}
+              onClick={saveTerms}
+            >
+              {termsSaving ? "Kaydediliyor…" : "Güncelle"}
+            </button>
           )}
         </div>
-      )}
-      <div className="legal-settings">
-        <SettingsForm
-          title="Değişkenler"
-          sub="Metindeki {{…}} yer tutucuları bu değerlerle doldurulur (web sitesinin alt bilgisi ve İletişim sayfası da aynı bilgileri kullanır). Boş bırakılan değer metinde “[… girilecek]” olarak görünür. Kaydedince ~1 dakikada yansır."
-          fields={[
-            {
-              key: "company.info",
-              label: "Şirket bilgileri",
-              wide: true,
-              validate: validateCompanyInfo,
-              render: (v, set, { disabled }) => <VariableRows value={v} onChange={set} disabled={disabled} onInsert={insertVar} canInsert={canEdit && !!draft} />,
-            },
-          ]}
-        />
-        <SettingsForm
-          title="Onay sürümü"
-          sub="Kullanıcının onayladığı koşulların sürümü. Bu değer değişince uygulama herkesten koşulları yeniden onaylamasını ister."
-          fields={[{ key: "legal.terms_version", label: "Geçerli sözleşme sürümü", type: "text", maxLength: 20, hint: "Ör. 1.0 → 1.1", validate: (v) => (v && String(v).trim() ? null : "Sürüm boş olamaz.") }]}
-        />
       </div>
+
       {creating && (
-        <NewDoc
+        <NewDocModal
+          existing={list.map((d) => d.slug)}
+          nextSort={list.reduce((m, d) => Math.max(m, Number(d.sort) || 0), 0) + 10}
           onClose={() => setCreating(false)}
-          onCreate={async (v) => {
-            const row = await crud.save(v, null);
+          onCreated={(row) => {
+            setList((prev) => [...prev, { slug: row.slug, title: row.title, sort: row.sort }]);
+            setDocs((prev) => ({ ...prev, [row.slug]: row }));
+            setSaved((prev) => ({ ...prev, [row.slug]: row }));
             setActive(row.slug);
             setCreating(false);
-            toast.success("Metin oluşturuldu.");
+            toast.success("Metin oluşturuldu (pasif). İçeriği yazıp “Uygulamada ve sitede göster”i aç.");
           }}
         />
       )}
@@ -250,49 +479,87 @@ export default function LegalPanel() {
   );
 }
 
-function NewDoc({ onClose, onCreate }) {
+function NewDocModal({ existing, nextSort, onClose, onCreated }) {
   const toast = useToast();
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [busy, setBusy] = useState(false);
+
   async function submit() {
-    const s = resolveId(slug, title, 40);
-    if (!title.trim()) return toast.error("Başlık zorunlu.");
-    if (!ID_RE(40).test(s)) return toast.error("Kısa ad 2–40 karakter; küçük harf, rakam ve tire.");
+    const t = title.trim();
+    const s = (slug.trim() || slugify(t, 40)).slice(0, 40);
+    if (!t) {
+      toast.error("Başlık zorunlu.");
+      return;
+    }
+    if (!/^[a-z0-9-]{2,40}$/.test(s)) {
+      toast.error("Kısa ad 2–40 karakter; küçük harf, rakam ve tire.");
+      return;
+    }
+    if (existing.includes(s)) {
+      toast.error("Bu kısa adla bir metin zaten var.");
+      return;
+    }
     setBusy(true);
     try {
-      await onCreate({ slug: s, title: title.trim(), body_md: `# ${title.trim()}\n\n`, version: "1.0", published_at: new Date().toISOString(), is_active: false });
+      const row = await saveRow("legal_documents", {
+        slug: s,
+        title: t,
+        body_md: `# ${t}\n\n`,
+        version: "1.0",
+        sort: nextSort,
+        is_active: false,
+      });
+      onCreated(row);
     } catch (e) {
-      toast.error(errText(e));
+      toast.error("Oluşturulamadı: " + errText(e));
       setBusy(false);
     }
   }
+
   return (
-    <Modal
-      title="Yeni yasal metin"
-      onClose={onClose}
-      busy={busy}
-      size="sm"
-      footer={
-        <>
-          <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
+    <div className="modal-overlay" onClick={() => !busy && onClose()}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>Yeni yasal metin</h3>
+          <button className="modal-x" onClick={onClose} disabled={busy} aria-label="Kapat">
+            ✕
+          </button>
+        </div>
+        <p className="modal-sub">
+          Yeni metin pasif olarak oluşturulur; içeriği yazıp “Uygulamada ve sitede göster”i açınca görünür.
+        </p>
+        <div className="field" style={{ marginBottom: 14 }}>
+          <label htmlFor="nd-title">Başlık</label>
+          <input
+            id="nd-title"
+            value={title}
+            maxLength={120}
+            placeholder="ör. Çerez Politikası"
+            autoFocus
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="nd-slug">Kısa ad (uygulama bağlantısı)</label>
+          <input
+            id="nd-slug"
+            value={slug}
+            maxLength={40}
+            placeholder={slugify(title, 40) || "cerez-politikasi"}
+            onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+          />
+          <span className="field-hint">Boş bırakılırsa başlıktan üretilir. Uygulama metni bu adla açar.</span>
+        </div>
+        <div className="modal-actions">
+          <button className="btn-secondary" onClick={onClose} disabled={busy}>
             Vazgeç
           </button>
-          <button type="button" className="btn-primary" onClick={submit} disabled={busy}>
-            Oluştur
+          <button className="btn-primary" onClick={submit} disabled={busy}>
+            {busy ? "Oluşturuluyor…" : "Oluştur"}
           </button>
-        </>
-      }
-    >
-      <div className="form-stack">
-        <Field label="Başlık" id="nd-title" required>
-          <input id="nd-title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder="Çerez Politikası" />
-        </Field>
-        <Field label="Kısa ad (uygulama bağlantısı)" id="nd-slug" hint="Boş bırakılırsa başlıktan üretilir. Uygulama metni bu adla açar.">
-          <input id="nd-slug" value={slug} maxLength={40} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} placeholder="cerez-politikasi" />
-        </Field>
-        <p className="field-hint">Yeni metin pasif olarak oluşturulur; içeriği yazıp “Uygulamada göster”i açınca görünür.</p>
+        </div>
       </div>
-    </Modal>
+    </div>
   );
 }

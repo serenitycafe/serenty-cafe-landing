@@ -1,0 +1,20 @@
+/* Analiz (Serenity ekleri) — Koordinat Analiz kart/grafik diliyle.
+   Yalnız token renkleri kullanılır. */
+
+/* İkinci, üçüncü yan yana blok çifti üstteki blokla aynı aralıkta dursun */
+.an-two.an-gap { margin-top: 28px; }
+
+/* Yoğun saatler: yarım genişlikte alçak grafik (Koordinat .gi-hours ölçüsü) */
+.an-chart-sm .chart-bars { height: 150px; gap: 2px; }
+
+/* Seviye adı yanında eşik */
+.an-game-name .an-sub { font-size: 11.5px; font-weight: 500; color: var(--dim); margin-left: 6px; }
+
+/* Bekleyen iş varsa sayı uyarı renginde */
+.an-li-val.an-warn { color: var(--warn); }
+.an-li-name a { color: inherit; text-decoration: none; border-bottom: 1px dashed var(--line); }
+.an-li-name a:hover { color: var(--accent-ink); border-color: var(--accent); }
+
+/* Çark başlığında pill ile bağlantı arasına boşluk */
+.an-block-head .an-pill + .an-note-link { margin-left: 10px; }
+.an-head-end { display: inline-flex; align-items: center; gap: 10px; }

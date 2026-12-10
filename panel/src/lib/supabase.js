@@ -47,3 +47,9 @@ export const supabase = createClient(url || "https://invalid.supabase.co", anon 
   auth: { persistSession: true, autoRefreshToken: true, storageKey: "serenity-panel-auth" },
   global: { fetch: guardedFetch },
 });
+
+/**
+ * Yedek yaprak hedefi — yalnız loyalty.stamp_goal ayarı OKUNAMADIĞINDA kullanılır.
+ * Ekranlar hedefi `useStampGoal()` ile okur (lib/useStampGoal.js).
+ */
+export const STAMP_GOAL = 8;

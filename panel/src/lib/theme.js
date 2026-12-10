@@ -49,7 +49,7 @@ export function setTheme(pref) {
     /* özel sekmede yazma engellenebilir — tema yine de uygulanır */
   }
   paint(next);
-  window.dispatchEvent(new CustomEvent("serenity-theme-change", { detail: next }));
+  window.dispatchEvent(new CustomEvent("kasa-theme-change", { detail: next }));
   return next;
 }
 

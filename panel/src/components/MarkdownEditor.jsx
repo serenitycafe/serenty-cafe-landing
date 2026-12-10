@@ -2,7 +2,7 @@
 // Kod sekmesi ham markdown/düz metni monospace textarea'da gösterir;
 // Önizleme sekmesi metni render eder. Önizlemeye tıklayınca kod görünümüne
 // dönülür (hızlı düzenleme için). İçerik DB'ye ham metin olarak kaydedilir;
-// mobil uygulama aynı metni kendi markdown görüntüleyicisiyle gösterir.
+// mobil uygulama aynı metni react-native-markdown-display ile render eder.
 //
 // value: markdown/düz metin string
 // onChange: (text) => void
@@ -10,32 +10,36 @@
 // --- Mini markdown -> HTML dönüştürücü (harici bağımlılık yok) ---
 // Desteklenen: # başlıklar, **kalın**, *italik*, [link](url), - ve 1. listeler,
 // > alıntı, --- yatay çizgi, | tablo |, paragraf + satır sonu.
-// Güvenlik: girdi HER ZAMAN kaçışlanır (ham HTML render edilmez) — önizleme XSS'e kapalıdır.
+// Eski kayıtlar HTML olabilir; HTML tespit edilirse olduğu gibi gösterilir.
+const HTML_TAG_RE =
+  /<\/?(h[1-6]|p|strong|b|em|i|li|ul|ol|br|div|blockquote|table)[^>]*>/i;
+
 function esc(s) {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function inline(s) {
   return (
     s
+      // Görsel: ![alt](https://…) — blog gövdesi (yasal metinlerde kullanılmaz).
+      .replace(
+        /!\[([^\]]*)\]\((https:\/\/[^)\s]+)(?:\s+&quot;[^&]*&quot;|\s+"[^"]*")?\)/g,
+        '<img src="$2" alt="$1" loading="lazy" />'
+      )
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/\*([^*]+)\*/g, "<em>$1</em>")
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
       )
-      // Uygulama içi yol: [metin](/menu) — önizlemede tıklanmaz, işaretlenir.
+      // Uygulama içi yol: [metin](/blog/slug) — önizlemede tıklanmaz, işaretlenir.
       .replace(/\[([^\]]+)\]\((\/[^)\s]*)\)/g, '<a class="md-inapp" title="$2">$1</a>')
   );
 }
 
 export function mdToHtml(src) {
   if (!src) return "";
+  if (HTML_TAG_RE.test(src)) return src; // eski HTML içerik — dokunma
 
   const blocks = src.replace(/\r\n/g, "\n").split(/\n{2,}/);
 
@@ -136,10 +140,9 @@ export function mdToHtml(src) {
  * (.md-split → grid-template-columns: 1fr). Sekme durumu tutmaya gerek yok:
  * iki panel de her zaman DOM'da.
  */
-export default function MarkdownEditor({ value, onChange, placeholder, header, readOnly, textareaRef, toolbar }) {
+export default function MarkdownEditor({ value, onChange, placeholder, header }) {
   return (
     <div className="md-editor">
-      {toolbar}
       <div className="md-editor-bar">
         <span className="md-pane-label">{"</>"} Kaynak</span>
         <span className="md-pane-label">👁 Önizleme</span>
@@ -150,13 +153,10 @@ export default function MarkdownEditor({ value, onChange, placeholder, header, r
 
       <div className="md-split">
         <textarea
-          ref={textareaRef}
           className="md-code"
           value={value || ""}
           placeholder={placeholder || "Doküman metnini buraya yazın…"}
           spellCheck={false}
-          readOnly={readOnly}
-          aria-label="Markdown kaynağı"
           onChange={(e) => onChange(e.target.value)}
         />
 

@@ -1,0 +1,83 @@
+// =============================================================================
+// pushTargets — bildirim "Dokununca açılacak ekran" seçicisinin kataloğu (Serenity)
+// =============================================================================
+// Bildirime dokununca açılacak uygulama ekranı (notifications.href). Üretilen
+// yol iki kurala uymak ZORUNDA:
+//   • public.valid_href (sunucu, CHECK kısıtı): ^/[A-Za-z0-9/_?=&\-\[\]]*$
+//   • uygulama src/app/_layout.js safeHref: push verisindeki href'te '?' YOK
+//     → sorgu parametreli hedef eklenmez, yalnız düz yol.
+// Rotalar uygulamanın Expo Router dosyalarıdır (src/app/*). Yeni ekran
+// eklenirse burayı da güncelle.
+//
+// "Bildirim detayı" (boş yol) varsayılan: href null kalır, send-notification
+// '/notifications' gönderir — bildirim, Bildirimler ekranında görsel + tam
+// metinle açılır.
+// -----------------------------------------------------------------------------
+
+// param: ek bilgi isteyen hedefler → { kind: "record", table, labelField, label }
+// (kampanya / ürün / oyun / yazı kaydı seçilir; yol = prefix + kayıt id'si).
+export const PUSH_TARGETS = [
+  { key: "detail", label: "Bildirim detayı (varsayılan · Bildirimler ekranı)", path: "" },
+  { key: "home", label: "Ana sayfa", path: "/" },
+  { key: "scan", label: "QR okut (yaprak / ücretsiz kahve)", path: "/scan" },
+  { key: "rewards", label: "Ödüllerim (ücretsiz kahveler, kuponlar)", path: "/rewards" },
+  { key: "history", label: "Kahve geçmişi", path: "/history" },
+  { key: "gift", label: "Kahve hediye et", path: "/gift" },
+  { key: "menu", label: "Menü", path: "/menu" },
+  {
+    key: "product",
+    label: "Belirli ürün",
+    prefix: "/product/",
+    param: { kind: "record", table: "products", labelField: "name", label: "Ürün" },
+  },
+  {
+    key: "campaign",
+    label: "Belirli kampanya",
+    prefix: "/campaign/",
+    param: { kind: "record", table: "campaigns", labelField: "title", label: "Kampanya" },
+  },
+  { key: "achievements", label: "Rozetler & seviyeler", path: "/achievements" },
+  { key: "wheel", label: "Günün Çarkı", path: "/wheel" },
+  { key: "games", label: "Oyunlar", path: "/games" },
+  {
+    key: "game",
+    label: "Belirli oyun",
+    prefix: "/game/",
+    param: { kind: "record", table: "games", labelField: "name", label: "Oyun" },
+  },
+  { key: "leaderboard", label: "Liderlik tablosu", path: "/leaderboard" },
+  {
+    key: "blog_post",
+    label: "Journal yazısı",
+    prefix: "/blog/",
+    param: { kind: "record", table: "posts", labelField: "title", label: "Yazı" },
+  },
+  { key: "invite", label: "Arkadaşını davet et", path: "/invite" },
+  { key: "feedback", label: "Görüş & öneri", path: "/feedback" },
+];
+
+// Kayıt kimlikleri (campaigns/products/posts/games.id) ^[a-z0-9-]{2,60}$
+const ID_RE = /^[a-z0-9-]{2,60}$/;
+
+/** Seçim → href (notifications.href). Geçersizse { error }. */
+export function buildLaunchUrl(key, param) {
+  const t = PUSH_TARGETS.find((x) => x.key === key) || PUSH_TARGETS[0];
+  const v = String(param || "").trim();
+  if (t.param?.kind === "record") {
+    return ID_RE.test(v) ? { url: t.prefix + v } : { error: `${t.param.label} seç` };
+  }
+  return { url: t.path };
+}
+
+/** Kayıtlı href → seçici durumu (taslak / plan / geçmişten kopyala). */
+export function parseLaunchUrl(url) {
+  const u = String(url || "").trim();
+  if (!u || u === "/notifications") return { key: "detail", param: "" };
+  const rec = PUSH_TARGETS.find((x) => x.prefix && u.startsWith(x.prefix));
+  if (rec) return { key: rec.key, param: u.slice(rec.prefix.length) };
+  const t = PUSH_TARGETS.find((x) => x.path && x.path === u);
+  if (t) return { key: t.key, param: "" };
+  // Eski/özel yol (ör. /rewards?tab=…): katalogda yok → ana ekran seçili kalmasın,
+  // varsayılana düşülür ve kullanıcı yeniden seçer.
+  return { key: "detail", param: "" };
+}

@@ -1,0 +1,75 @@
+/* =============================================================================
+   KULLANICILAR (Serenity eki) — hesap detayı çekmecesi, seviye rozeti
+   Koordinat styles.css'te olmayan sınıflar; renkler yalnız token'larla.
+   ============================================================================= */
+
+/* Ad hücresi: detay çekmecesini açan metin butonu (görünüm .dt-name ile aynı) */
+.us-name-btn {
+  all: unset; cursor: pointer; font: inherit; color: inherit;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.us-name-btn:hover { color: var(--accent-ink); text-decoration: underline; }
+.us-name-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* Seviye kolonundaki rozet tablo hücresinde sola yaslı */
+.us-tier-badge { margin-left: 0; }
+.us-role-pill { margin-left: 6px; }
+
+/* Çekmece başlığı: ad + alt bilgi */
+.us-drawer { width: min(560px, 100%); }
+.us-drawer-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.us-drawer-title .dt-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.us-drawer-foot { flex-wrap: wrap; }
+
+.us-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Mini istatistik kutuları */
+.us-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.us-stats > div {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--inset); border: 1px solid var(--line);
+}
+.us-stats b { font-size: 18px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.us-stats span { font-size: 11px; color: var(--dim); font-weight: 600; }
+
+/* Anahtar → değer listesi */
+.us-kv {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 7px 12px;
+  font-size: 13px; margin: 0;
+}
+.us-kv dt { color: var(--dim); font-weight: 600; }
+.us-kv dd { color: var(--ink); margin: 0; overflow-wrap: anywhere; }
+.us-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.us-tabs { margin: 4px 0 0; }
+
+/* Hareket / kupon / oyun / görüş listesi */
+.us-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.us-list li {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 2px; border-bottom: 1px solid var(--line);
+}
+.us-list li:last-child { border-bottom: none; }
+.us-list-ic { font-size: 16px; line-height: 1.3; flex: 0 0 auto; }
+.us-list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.us-list-main b { font-size: 13.5px; color: var(--ink); }
+.us-list-main small, .us-list-meta small { font-size: 11.5px; color: var(--dim); }
+.us-list-meta {
+  flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px;
+  font-size: 12.5px; font-weight: 700; color: var(--ink); text-align: right;
+}
+
+@media (max-width: 640px) {
+  .us-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .us-kv { grid-template-columns: 110px minmax(0, 1fr); }
+}
+
+/* "6/8 yaprak" alt satırı tek satırda kalsın */
+.users-table td.dt-num .dt-sub { white-space: nowrap; }
+
+/* Modal içindeki yaprak stepper'ı .field içinde: .field input stilini ez */
+.field .fc-step-input {
+  padding: 12px 8px; border-radius: 12px; background: var(--panel);
+  font-size: 22px; font-weight: 800; text-align: center;
+}

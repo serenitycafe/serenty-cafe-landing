@@ -1,311 +1,514 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, MessageSquare, PhoneCall, Send, UserCheck } from "lucide-react";
-import { supabase } from "../lib/supabase";
-import { errText, rpc, unwrap } from "../lib/api";
-import { personLabel, useAsync, useProfileNames } from "../lib/hooks";
-import { useCan } from "../lib/panelAccess";
-import { fmtDateTime, fmtRel } from "../lib/format";
-import { refreshNavBadges } from "../lib/navBadges";
-import { FEEDBACK_STATUS } from "../lib/constants";
-import { useToast } from "../components/Toast.jsx";
-import { Empty, ErrorBox, Loading, PageHead, Pill } from "../components/ui.jsx";
+// =============================================================================
+// FeedbackPanel — Öneri & Şikayet: SÜRDÜRÜLEBİLİR SOHBET (Serenity)
+// =============================================================================
+// Her görüş (feedback_threads: puan 1–5, konular, geri arama isteği) o
+// müşteriye özel bir sohbet dizisi:
+//
+//   sol  → konuşma listesi (son mesaj + okunmamış rozeti)
+//   sağ  → seçili konuşmanın mesajları + her zaman açık yazma kutusu
+//
+// Mesajlar `feedback_messages` tablosunda; panel yazmayı yalnızca
+// feedback_admin_reply RPC'siyle yapar (sender='staff' sunucuda yazılır,
+// müşteriye uygulama içi bildirim + push gider). Okundu: feedback_mark_read.
+// Durum (open / answered / closed) ve atama doğrudan tablo güncellemesiyle
+// (grant: status, assigned_to, unread_staff).
+// -----------------------------------------------------------------------------
 
-/** 1–5 yaprak puanı. */
-export function Leaves({ value }) {
-  const v = Math.max(0, Math.min(5, Number(value) || 0));
-  return (
-    <span className={"leaves" + (v <= 2 ? " low" : "")} role="img" aria-label={`${v} / 5 yaprak`} title={`${v} / 5`}>
-      {Array.from({ length: 5 }, (_, i) => (
-        <span key={i} className={i < v ? "on" : ""} aria-hidden="true">
-          🍃
-        </span>
-      ))}
-    </span>
-  );
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "../lib/supabase";
+import { errText, rpc } from "../lib/api";
+import { fetchProfileNames } from "../lib/hooks";
+import { useCan } from "../lib/panelAccess";
+import { useToast } from "../components/Toast.jsx";
+import { refreshNavBadges } from "../lib/navBadges";
+
+// Uygulamadaki konu çipleri — serentycafe-app src/app/feedback.js TOPICS ile
+// AYNI metinler (sunucuya etiketin kendisi yazılır). Listede olmayan konu
+// 💬 ile gösterilir.
+const TOPIC_ICON = {
+  "Kahve lezzeti": "☕",
+  "Tatlı & yemek": "🍰",
+  Hizmet: "🧑‍🍳",
+  "Ortam & müzik": "🎵",
+  Temizlik: "🧼",
+  Fiyat: "💳",
+  Uygulama: "📱",
+};
+
+// Puan → rozet rengi: 1–2 şikayet, 3 nötr, 4–5 memnuniyet.
+const ratingMeta = (r) => {
+  const v = Number(r) || 0;
+  return {
+    label: `${v}/5 yaprak`,
+    icon: "🍃",
+    cls: v <= 2 ? "fb-type-complaint" : v >= 4 ? "fb-type-suggestion" : "fb-type-other",
+  };
+};
+
+const STATUS_LABEL = { open: "Açık", answered: "Yanıtlandı", closed: "Çözüldü" };
+
+const THREAD_SELECT =
+  "id, user_id, rating, topics, wants_callback, status, unread_staff, unread_user, assigned_to, last_message_at, created_at";
+
+function fmt(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleDateString("tr-TR", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
 }
 
-const THREAD_SELECT = "id, user_id, rating, topics, wants_callback, status, unread_staff, unread_user, assigned_to, last_message_at, created_at";
+// Liste satırındaki kısa zaman: bugünse saat, değilse tarih.
+function shortTime(ts) {
+  if (!ts) return "";
+  try {
+    const d = new Date(ts);
+    const today = new Date();
+    const sameDay = d.toDateString() === today.toDateString();
+    return d.toLocaleDateString("tr-TR", sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "short" });
+  } catch {
+    return "";
+  }
+}
+
+// Konuşmanın mesajsız özeti (müşteri yalnız puan verip konu seçebilir).
+const ratingSummary = (t) =>
+  `${t.rating}/5 yaprak${t.topics?.length ? ` · ${t.topics.join(", ")}` : ""}`;
+
+// Mesaj uzunluğu: push bildiriminde uzun metin kırpılır (sunucu sınırı 2000).
+const MAX_REPLY = 750;
 
 export default function FeedbackPanel() {
   const canEdit = useCan("feedback", true);
-  const [status, setStatus] = useState("open");
-  const [rating, setRating] = useState("");
-  const [callback, setCallback] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [openId, setOpenId] = useState(null);
+  const [threads, setThreads] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [names, setNames] = useState({}); // user_id → { name, member_code }
   const [me, setMe] = useState(null);
+
+  // Seçili konuşma + mesajları.
+  const [activeId, setActiveId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [msgLoading, setMsgLoading] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  const listRef = useRef(null);
+  const endRef = useRef(null);
+  const toast = useToast();
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => setMe(data.user?.id || null));
   }, []);
 
-  const q = useAsync(async () => {
-    let query = supabase.from("feedback_threads").select(THREAD_SELECT).order("last_message_at", { ascending: false }).limit(200);
-    if (status) query = query.eq("status", status);
-    if (rating === "low") query = query.lte("rating", 2);
-    else if (rating === "mid") query = query.eq("rating", 3);
-    else if (rating === "high") query = query.gte("rating", 4);
-    if (callback) query = query.eq("wants_callback", true);
-    if (unreadOnly) query = query.eq("unread_staff", true);
-    return unwrap(await query) || [];
-  }, [status, rating, callback, unreadOnly]);
-
-  useEffect(() => {
-    const ch = supabase
-      .channel("panel-feedback-threads")
-      .on("postgres_changes", { event: "*", schema: "public", table: "feedback_threads" }, () => q.reload({ silent: true }))
-      .subscribe();
-    return () => supabase.removeChannel(ch);
+  // --- Konuşma listesi -----------------------------------------------------
+  // İki sorgu: konuşmalar + bu konuşmaların mesajları (son mesaj ve okunmamış
+  // sayısı istemcide çıkarılır — satır başına ayrı sorgu atılmaz).
+  const load = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("feedback_threads")
+      .select(THREAD_SELECT)
+      .order("last_message_at", { ascending: false })
+      .limit(200);
+    if (error) {
+      console.error(error);
+      toast.error("Geri bildirimler yüklenemedi: " + errText(error));
+      setLoading(false);
+      return;
+    }
+    const rows = data || [];
+    const ids = rows.map((t) => t.id);
+    const byThread = {};
+    if (ids.length) {
+      const { data: msgs, error: mErr } = await supabase
+        .from("feedback_messages")
+        .select("thread_id, sender, body, created_at")
+        .in("thread_id", ids)
+        .order("created_at", { ascending: false })
+        .limit(2000);
+      if (mErr) console.error(mErr);
+      for (const m of msgs || []) (byThread[m.thread_id] ||= []).push(m);
+    }
+    setThreads(
+      rows.map((t) => {
+        const list = byThread[t.id] || []; // yeniden eskiye
+        const last = list[0];
+        // Okunmamış = son personel yanıtından sonraki müşteri mesajları.
+        let trailing = 0;
+        for (const m of list) {
+          if (m.sender !== "user") break;
+          trailing += 1;
+        }
+        return {
+          ...t,
+          last_message: last?.body || null,
+          last_sender: last?.sender || null,
+          unread_count: t.unread_staff ? Math.max(trailing, 1) : 0,
+        };
+      })
+    );
+    setLoading(false);
+    const missing = [...new Set(rows.flatMap((t) => [t.user_id, t.assigned_to]).filter(Boolean))];
+    if (missing.length) fetchProfileNames(missing).then((m) => setNames((n) => ({ ...n, ...m }))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const threads = q.data || [];
-  const listNames = useProfileNames(threads.map((t) => t.user_id));
-  const open = threads.find((t) => t.id === openId) || null;
+  // --- Seçili konuşmanın mesajları ----------------------------------------
+  const loadMessages = useCallback(
+    async (id, { silent } = {}) => {
+      if (!id) return setMessages([]);
+      if (!silent) setMsgLoading(true);
+      const { data, error } = await supabase
+        .from("feedback_messages")
+        .select("id, sender, author_id, body, created_at")
+        .eq("thread_id", id)
+        .order("created_at");
+      if (!silent) setMsgLoading(false);
 
-  return (
-    <div className={"wrap wide fb-page" + (openId ? " has-open" : "")}>
-      <PageHead icon={MessageSquare} title="Öneri & Şikayet" sub="Müşterilerin puan ve mesajları. Yanıtın müşteriye uygulama bildirimi olarak gider." />
-      <div className="filter-bar">
-        <select className="filter-select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Durum">
-          <option value="">Tüm durumlar</option>
-          {Object.entries(FEEDBACK_STATUS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v.label}
-            </option>
-          ))}
-        </select>
-        <select className="filter-select" value={rating} onChange={(e) => setRating(e.target.value)} aria-label="Puan">
-          <option value="">Tüm puanlar</option>
-          <option value="low">1–2 yaprak (memnun değil)</option>
-          <option value="mid">3 yaprak</option>
-          <option value="high">4–5 yaprak</option>
-        </select>
-        <label className="inline-check">
-          <input type="checkbox" checked={callback} onChange={(e) => setCallback(e.target.checked)} /> Yalnız aranmak isteyenler
-        </label>
-        <label className="inline-check">
-          <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} /> Yalnız okunmamış
-        </label>
-      </div>
-      <ErrorBox error={q.error} onRetry={q.reload} />
+      if (error) {
+        toast.error("Mesajlar yüklenemedi: " + errText(error));
+        return;
+      }
+      setMessages(data || []);
 
-      <div className="fb-layout">
-        <div className="fb-list" role="list">
-          {q.loading && !q.data ? (
-            <Loading />
-          ) : !threads.length ? (
-            <Empty icon="💬">Mesaj yok.</Empty>
-          ) : (
-            threads.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="listitem"
-                className={"fb-item" + (t.id === openId ? " active" : "") + (t.unread_staff ? " unread" : "")}
-                onClick={() => setOpenId(t.id)}
-              >
-                <span className="fb-item-top">
-                  <b>{personLabel(listNames, t.user_id)}</b>
-                  <small>{fmtRel(t.last_message_at)}</small>
-                </span>
-                <span className="fb-item-sub">
-                  <Leaves value={t.rating} />
-                  {t.topics?.length ? ` ${t.topics.join(", ")}` : ""}
-                </span>
-                <span className="pill-row">
-                  <Pill cls={FEEDBACK_STATUS[t.status]?.cls}>{FEEDBACK_STATUS[t.status]?.label}</Pill>
-                  {t.wants_callback && <Pill cls="accent">Aranmak istiyor</Pill>}
-                  {t.unread_staff && <span className="dot-unread" aria-label="Okunmamış" />}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-        <div className="fb-chat">
-          {open ? (
-            <Thread key={open.id} thread={open} me={me} canEdit={canEdit} onBack={() => setOpenId(null)} onChanged={() => q.reload({ silent: true })} />
-          ) : (
-            <Empty icon="💬">Soldan bir konuşma seç.</Empty>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Thread({ thread, me, canEdit, onBack, onChanged }) {
-  const toast = useToast();
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
-  const endRef = useRef(null);
-  const msgs = useAsync(
-    async () => unwrap(await supabase.from("feedback_messages").select("id, sender, author_id, body, created_at").eq("thread_id", thread.id).order("created_at")) || [],
-    [thread.id],
-  );
-  const names = useProfileNames([thread.assigned_to, thread.user_id, ...((msgs.data || []).map((m) => m.author_id))]);
-
-  // Açılınca okundu işaretle (yalnız düzenleme yetkisiyle).
-  useEffect(() => {
-    if (!canEdit || !thread.unread_staff) return;
-    rpc("feedback_mark_read", { p_thread: thread.id })
-      .then(() => {
-        onChanged();
-        refreshNavBadges();
-      })
-      .catch(() => {});
+      // Müşterinin mesajlarını okundu işaretle (rozet sıfırlansın).
+      supabase.rpc("feedback_mark_read", { p_thread: id }).then(({ error: e }) => {
+        if (!e) {
+          refreshNavBadges();
+          setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread_count: 0, unread_staff: false } : t)));
+        }
+      });
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread.id]);
+    []
+  );
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    loadMessages(activeId);
+    setDraft("");
+  }, [activeId, loadMessages]);
+
+  // --- SEKME ARKADAYKEN UYARI ---------------------------------------------
+  // Yönetici başka sekmedeyken müşteri mesajı gelirse sayfa başlığı "(1) …"
+  // olur; sekmeye dönünce başlık eski hâline döner.
+  const pendingRef = useRef(0);
+  const pingUnread = useCallback(() => {
+    if (typeof document === "undefined") return;
+    if (!document.hidden) return; // sekme öndeyse toast zaten yeterli
+    pendingRef.current += 1;
+    document.title = `(${pendingRef.current}) Yeni mesaj — Serenity`;
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const base = document.title;
+    const onVisible = () => {
+      if (!document.hidden) {
+        pendingRef.current = 0;
+        document.title = base;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      document.title = base;
+    };
+  }, []);
+
+  // activeId'yi realtime callback'inde GÜNCEL okumak için ref'te tut.
+  const activeIdRef = useRef(null);
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  // Realtime: yeni mesaj / yeni görüş gelince listeyi ve açık sohbeti tazele.
+  // Abonelik BİR KEZ kurulur (güncel fonksiyonlar ref'ten); kanal adı bu
+  // sayfa örneğine özel. İki tablo da supabase_realtime yayınında.
+  const rtRef = useRef({});
+  rtRef.current = { load, loadMessages, pingUnread, toast };
   useEffect(() => {
     const ch = supabase
-      .channel("panel-feedback-" + thread.id)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "feedback_messages", filter: `thread_id=eq.${thread.id}` }, (p) => {
-        msgs.setData((list) => (list || []).some((m) => m.id === p.new.id) ? list : [...(list || []), p.new]);
+      .channel(`panel-feedback-chat-${Math.random().toString(36).slice(2)}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "feedback_messages" }, (payload) => {
+        const { load, loadMessages, pingUnread, toast } = rtRef.current;
+        load();
+        const m = payload.new;
+        // Açık olan konuşmaya geldiyse mesajı hemen ekle.
+        if (m?.thread_id === activeIdRef.current) {
+          loadMessages(activeIdRef.current, { silent: true });
+        }
+        // MÜŞTERİ yazdıysa uyar; kendi yanıtlarımız için uyarı gürültü olurdu.
+        if (m?.sender === "user") {
+          pingUnread();
+          if (m.thread_id !== activeIdRef.current) toast.info("Yeni mesaj geldi");
+        }
+      })
+      // Mesajsız görüş (yalnız puan) de listeye düşsün.
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "feedback_threads" }, () => {
+        const { load, pingUnread } = rtRef.current;
+        load();
+        pingUnread();
       })
       .subscribe();
     return () => supabase.removeChannel(ch);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread.id]);
+  }, []);
 
+  // Yeni mesaj gelince en alta kaydır.
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [msgs.data?.length]);
+  }, [messages]);
 
-  async function send(close) {
-    const text = body.trim();
-    if (text.length < 1) return toast.error("Mesaj yaz.");
+  // --- Eylemler ------------------------------------------------------------
+  async function send() {
+    const text = draft.trim();
+    if (!text || !activeId || !canEdit) return;
+
     setBusy(true);
     try {
-      await rpc("feedback_admin_reply", { p_thread: thread.id, p_body: text, p_close: close });
-      setBody("");
-      toast.success(close ? "Yanıt gönderildi, konuşma kapatıldı." : "Yanıt gönderildi.");
-      msgs.reload({ silent: true });
-      onChanged();
+      await rpc(
+        "feedback_admin_reply",
+        { p_thread: activeId, p_body: text, p_close: false },
+        { not_found: "Konuşma bulunamadı.", invalid: "Mesaj boş olamaz." }
+      );
+      toast.success("Mesaj gönderildi");
+      setDraft("");
+      loadMessages(activeId, { silent: true });
+      load();
       refreshNavBadges();
     } catch (e) {
-      toast.error(errText(e));
+      toast.error("Mesaj gönderilemedi: " + errText(e));
     } finally {
       setBusy(false);
     }
   }
 
-  async function update(patch, msg) {
-    try {
-      unwrap(await supabase.from("feedback_threads").update(patch).eq("id", thread.id).select("id"));
-      toast.success(msg);
-      onChanged();
-      refreshNavBadges();
-    } catch (e) {
-      toast.error(errText(e));
+  // Enter gönderir, Shift+Enter satır atlar (sohbet arayüzü beklentisi).
+  function onDraftKey(e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (draft.trim() && !busy) send();
     }
   }
 
-  const who = names[thread.user_id];
+  async function updateThread(id, patch, okText) {
+    setBusy(true);
+    const { data, error } = await supabase.from("feedback_threads").update(patch).eq("id", id).select("id");
+    setBusy(false);
+    if (error || !data?.length) {
+      return toast.error("İşlem başarısız: " + (error ? errText(error) : "yetkin olmayabilir."));
+    }
+    setThreads((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+    refreshNavBadges();
+    toast.success(okText);
+  }
+
+  // --- Türetilmiş veriler --------------------------------------------------
+  const active = useMemo(() => threads.find((t) => t.id === activeId) || null, [threads, activeId]);
+
+  const authorName = (f) => names[f?.user_id]?.name?.trim() || "Müşteri";
+  const memberCode = (f) => names[f?.user_id]?.member_code;
+
+  const initials = (f) => {
+    const n = authorName(f);
+    const parts = n.split(/\s+/).filter(Boolean);
+    const s = (parts[0]?.[0] || "") + (parts[1]?.[0] || "");
+    return (s || "M").toLocaleUpperCase("tr-TR");
+  };
+
+  const assigneeLabel = (f) =>
+    !f?.assigned_to ? null : f.assigned_to === me ? "Sen" : names[f.assigned_to]?.name?.trim() || "Panel kullanıcısı";
+
   return (
-    <div className="fb-thread">
-      <div className="fb-thread-head">
-        <button type="button" className="icon-btn fb-back" onClick={onBack} aria-label="Listeye dön">
-          <ArrowLeft size={18} />
-        </button>
-        <div className="fb-thread-title">
-          <b>{personLabel(names, thread.user_id)}</b>
-          <small>
-            {who?.member_code ? `#${who.member_code} · ` : ""}
-            {fmtDateTime(thread.created_at)}
-          </small>
-          <span className="fb-meta">
-            <Leaves value={thread.rating} />
-            {(thread.topics || []).map((tp) => (
-              <Pill key={tp} cls="neutral">
-                {tp}
-              </Pill>
-            ))}
-            {thread.wants_callback && (
-              <Pill cls="accent">
-                <PhoneCall size={12} aria-hidden="true" /> Aranmak istiyor
-              </Pill>
-            )}
-          </span>
+    <div className="wrap">
+      <div className="page-head">
+        <div>
+          <h1>Öneri &amp; Şikayet</h1>
+          <p className="page-sub">
+            Her görüş, o müşteriye özel bir sohbettir. Yazdığın her mesaj
+            müşteriye push + uygulama içi bildirim olarak gider; müşteri de aynı
+            sohbetten sana geri yazabilir.
+          </p>
         </div>
-        <div className="fb-thread-actions">
-          <Pill cls={FEEDBACK_STATUS[thread.status]?.cls}>{FEEDBACK_STATUS[thread.status]?.label}</Pill>
-          {canEdit && (
+      </div>
+
+      {/* İki bölme: konuşma listesi | sohbet. Telefonda liste ve sohbet
+          sırayla gösterilir (bkz. styles.css fb-chat mobil kuralları). */}
+      <div className={"fb-chat" + (activeId ? " has-active" : "")}>
+        {/* ---------------- SOL: KONUŞMA LİSTESİ ---------------- */}
+        <aside className="fb-threads" ref={listRef}>
+          {loading ? (
+            Array.from({ length: 5 }).map((_, i) => <div className="fb-thread skeleton" key={i} style={{ height: 66 }} />)
+          ) : threads.length === 0 ? (
+            <div className="empty">Kayıt yok.</div>
+          ) : (
+            threads.map((f) => {
+              const meta = ratingMeta(f.rating);
+              const unread = Number(f.unread_count) || 0;
+              return (
+                <button
+                  key={f.id}
+                  className={"fb-thread" + (activeId === f.id ? " on" : "") + (unread > 0 ? " unread" : "")}
+                  onClick={() => setActiveId(f.id)}
+                >
+                  <span className="fb-avatar">{initials(f)}</span>
+                  <span className="fb-thread-main">
+                    <span className="fb-thread-top">
+                      <b>{authorName(f)}</b>
+                      <span className="fb-thread-time">{shortTime(f.last_message_at || f.created_at)}</span>
+                    </span>
+                    <span className="fb-thread-sub">
+                      <span className={"fb-dot " + meta.cls} title={meta.label}>
+                        {meta.icon}
+                        {f.rating}
+                      </span>
+                      {f.wants_callback && (
+                        <span className="fb-dot" title="Aranmak istiyor">
+                          📞
+                        </span>
+                      )}
+                      <span className="fb-thread-last">
+                        {f.status === "closed" ? "✓ " : ""}
+                        {f.last_sender === "staff" ? "Sen: " : ""}
+                        {f.last_message || ratingSummary(f)}
+                      </span>
+                      {unread > 0 && <span className="fb-unread">{unread}</span>}
+                    </span>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </aside>
+
+        {/* ---------------- SAĞ: SOHBET ---------------- */}
+        <section className="fb-conv">
+          {!active ? (
+            <div className="fb-conv-empty">
+              <div className="fb-conv-empty-ic">💬</div>
+              <p>Soldan bir konuşma seç.</p>
+            </div>
+          ) : (
             <>
-              {thread.assigned_to !== me && me && (
-                <button type="button" className="mini-btn" onClick={() => update({ assigned_to: me }, "Konuşma sana atandı.")}>
-                  <UserCheck size={13} aria-hidden="true" /> Bana ata
+              <header className="fb-conv-head">
+                {/* Telefonda listeye dönüş — geniş ekranda gizli. */}
+                <button className="fb-back" onClick={() => setActiveId(null)} aria-label="Listeye dön">
+                  ‹
                 </button>
-              )}
-              {thread.status !== "closed" ? (
-                <button type="button" className="mini-btn" onClick={() => update({ status: "closed" }, "Konuşma kapatıldı.")}>
-                  Kapat
-                </button>
-              ) : (
-                <button type="button" className="mini-btn" onClick={() => update({ status: "open" }, "Konuşma yeniden açıldı.")}>
-                  Yeniden aç
-                </button>
-              )}
-              {!thread.unread_staff && (
-                <button type="button" className="mini-btn" onClick={() => update({ unread_staff: true }, "Okunmadı olarak işaretlendi.")}>
-                  Okunmadı yap
-                </button>
-              )}
+                <span className="fb-avatar">{initials(active)}</span>
+                <div className="fb-conv-who">
+                  <b>{authorName(active)}</b>
+                  <span>
+                    {memberCode(active) ? `#${memberCode(active)} · ` : ""}
+                    {STATUS_LABEL[active.status] || active.status}
+                    {assigneeLabel(active) ? ` · Atanan: ${assigneeLabel(active)}` : ""}
+                  </span>
+                  <span>
+                    {active.topics?.length
+                      ? active.topics.map((t) => `${TOPIC_ICON[t] || "💬"} ${t}`).join("  ")
+                      : "Konu seçilmedi"}
+                    {active.wants_callback ? "  ·  📞 Aranmak istiyor" : ""}
+                  </span>
+                </div>
+                <div className="fb-conv-actions">
+                  <span className={"fb-type " + ratingMeta(active.rating).cls}>
+                    {ratingMeta(active.rating).icon} {ratingMeta(active.rating).label}
+                  </span>
+                  {canEdit && me && active.assigned_to !== me && (
+                    <button
+                      className="mini-btn"
+                      disabled={busy}
+                      onClick={() => updateThread(active.id, { assigned_to: me }, "Konuşma sana atandı")}
+                    >
+                      👤 Bana ata
+                    </button>
+                  )}
+                  {canEdit &&
+                    (active.status === "closed" ? (
+                      <button
+                        className="mini-btn"
+                        disabled={busy}
+                        onClick={() => updateThread(active.id, { status: "open" }, "Açık olarak işaretlendi")}
+                      >
+                        ↩ Açık yap
+                      </button>
+                    ) : (
+                      <button
+                        className="mini-btn"
+                        disabled={busy}
+                        onClick={() => updateThread(active.id, { status: "closed" }, "Çözüldü olarak işaretlendi")}
+                      >
+                        ✓ Çözüldü
+                      </button>
+                    ))}
+                </div>
+              </header>
+
+              <div className="fb-msgs">
+                {msgLoading ? (
+                  <div className="empty">Yükleniyor…</div>
+                ) : messages.length === 0 ? (
+                  // Müşteri yalnız puan verip konu seçmiş olabilir: açılışı göster.
+                  <div className="fb-msg user">
+                    <div className="fb-bubble">
+                      <p>
+                        {"🍃".repeat(Math.max(0, Math.min(5, Number(active.rating) || 0)))} {ratingSummary(active)}
+                        {active.wants_callback ? " · Aranmak istiyor" : ""}
+                      </p>
+                      <span className="fb-msg-time">{fmt(active.created_at)}</span>
+                    </div>
+                  </div>
+                ) : (
+                  messages.map((m) => (
+                    <div key={m.id} className={"fb-msg " + (m.sender === "staff" ? "admin" : "user")}>
+                      <div className="fb-bubble">
+                        {m.sender === "staff" && (
+                          <span className="fb-bubble-who">
+                            🛡 {m.author_id && m.author_id === me ? "Sen" : names[m.author_id]?.name?.trim() || "Serenity Cafe"}
+                          </span>
+                        )}
+                        <p>{m.body}</p>
+                        <span className="fb-msg-time">{fmt(m.created_at)}</span>
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={endRef} />
+              </div>
+
+              {/* Yazma kutusu HER ZAMAN açık — sohbet bitmiş sayılmaz. */}
+              <footer className="fb-composer">
+                <textarea
+                  rows={2}
+                  maxLength={MAX_REPLY}
+                  value={draft}
+                  disabled={!canEdit || busy}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={onDraftKey}
+                  placeholder={canEdit ? `${authorName(active)} kullanıcısına yaz…` : "Yanıt vermek için düzenleme yetkisi gerekir."}
+                />
+                <div className="fb-composer-side">
+                  <button className="btn-primary" disabled={!canEdit || !draft.trim() || busy} onClick={send}>
+                    {busy ? "…" : "➤"}
+                  </button>
+                  <span className="field-hint">
+                    {draft.length}/{MAX_REPLY}
+                  </span>
+                </div>
+              </footer>
             </>
           )}
-        </div>
+        </section>
       </div>
-      {thread.assigned_to && (
-        <p className="fb-assignee">Atanan: {thread.assigned_to === me ? "Sen" : personLabel(names, thread.assigned_to, "Panel kullanıcısı")}</p>
-      )}
-      <div className="fb-messages" aria-live="polite">
-        <ErrorBox error={msgs.error} onRetry={msgs.reload} />
-        {msgs.loading && !msgs.data ? (
-          <Loading />
-        ) : (
-          (msgs.data || []).map((m) => (
-            <div key={m.id} className={"fb-msg " + (m.sender === "staff" ? "staff" : "user")}>
-              <p>{m.body}</p>
-              <small title={fmtDateTime(m.created_at)}>
-                {m.sender === "staff" ? `Serenity Cafe${m.author_id && names[m.author_id]?.name ? ` (${names[m.author_id].name})` : ""}` : personLabel(names, thread.user_id)} · {fmtRel(m.created_at)}
-              </small>
-            </div>
-          ))
-        )}
-        <div ref={endRef} />
-      </div>
-      {canEdit ? (
-        <form
-          className="fb-reply"
-          onSubmit={(e) => {
-            e.preventDefault();
-            send(false);
-          }}
-        >
-          <textarea
-            rows={3}
-            maxLength={2000}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder="Yanıtını yaz… (Ctrl+Enter gönderir)"
-            aria-label="Yanıt"
-            disabled={busy}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(false);
-            }}
-          />
-          <div className="fb-reply-actions">
-            <button type="button" className="btn-secondary" onClick={() => send(true)} disabled={busy || !body.trim()}>
-              Yanıtla ve kapat
-            </button>
-            <button type="submit" className="btn-primary" disabled={busy || !body.trim()}>
-              <Send size={15} aria-hidden="true" /> Gönder
-            </button>
-          </div>
-        </form>
-      ) : (
-        <p className="note-box">Yanıt vermek için düzenleme yetkisi gerekir.</p>
-      )}
     </div>
   );
 }
