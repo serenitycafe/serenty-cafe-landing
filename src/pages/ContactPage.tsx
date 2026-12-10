@@ -51,7 +51,7 @@ export default function ContactPage() {
               <div key={h.label} className="flex justify-between gap-4 border-b border-line pb-2">
                 <dt className="text-muted">{h.label}</dt>
                 <dd className="font-semibold text-olive">
-                  {h.open} – {h.close}
+                  {h.time}
                 </dd>
               </div>
             ))}

@@ -1,6 +1,7 @@
 // Sayfa listesi ve her sayfanın <title>/description bilgisi.
-// Yasal sayfaların başlıkları .md dosyalarının frontmatter'ından gelir.
-import legalDocs from "virtual:legal-docs";
+// Yasal sayfalar o anki veriden (panel → legal_documents) üretilir: metin panelde pasife
+// alınırsa sayfası kalkar, yeni metin eklenirse sayfası açılır.
+import { legalDocs } from "./site";
 
 export type PageKey = "home" | "menu" | "contact" | "app" | "legal";
 
@@ -37,7 +38,7 @@ const LEGAL_DESCRIPTIONS: Record<string, string> = {
     "Serenity Cafe uygulamasındaki hesabınızı silme: uygulama içinden adım adım veya e-postayla talep; silinen ve saklanan veriler, süreler.",
 };
 
-export const ROUTES: RouteDef[] = [
+const STATIC_ROUTES: RouteDef[] = [
   {
     key: "home",
     path: "/",
@@ -71,6 +72,11 @@ export const ROUTES: RouteDef[] = [
     description:
       "Serenity Cafe adres, telefon, çalışma saatleri ve yol tarifi (Harbiye, Defne / Hatay). KVKK başvurusu ve hesap silme talepleri için bilgiler.",
   },
+];
+
+/** Tüm sayfalar (yasal sayfalar o anki veriden). */
+export const routes = (): RouteDef[] => [
+  ...STATIC_ROUTES,
   ...legalDocs.map(
     (d): RouteDef => ({
       key: "legal",
@@ -96,8 +102,8 @@ export const normalizePath = (p: string) => {
   return s.endsWith("/") ? s : `${s}/`;
 };
 
-export const findRoute = (pathname: string) => ROUTES.find((r) => r.path === normalizePath(pathname)) ?? null;
+export const findRoute = (pathname: string) => routes().find((r) => r.path === normalizePath(pathname)) ?? null;
 
-export const legalRoutes = ROUTES.filter((r) => r.key === "legal");
+export const legalRoutes = () => routes().filter((r) => r.key === "legal");
 
-export const pathOf = (key: Exclude<PageKey, "legal">) => ROUTES.find((r) => r.key === key)!.path;
+export const pathOf = (key: Exclude<PageKey, "legal">) => STATIC_ROUTES.find((r) => r.key === key)!.path;

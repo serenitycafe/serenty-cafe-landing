@@ -1,9 +1,9 @@
 import { business, loyalty } from "../site";
 
-const hours = business.hours.map((h) => `${h.label} ${h.open}–${h.close}`).join(", ");
-
-/** Ana sayfadaki sık sorulan sorular (FAQPage JSON-LD de buradan üretilir). Düz metin. */
-export const FAQ: { q: string; a: string }[] = [
+/** Ana sayfadaki sık sorulan sorular (FAQPage JSON-LD de buradan üretilir). Düz metin. İşletme bilgileri o anki veriden. */
+export function faq(): { q: string; a: string }[] {
+  const hours = business.hours.map((h) => `${h.label} ${h.time}`).join(", ");
+  return [
   {
     q: "Serenity Cafe nerede?",
     a: `Harbiye Mahallesi'nde, Defne / Hatay'dayız. Google Haritalar'da "Serenity Cafe Harbiye" diye aratabilir ya da bizi ${business.phone} numarasından arayabilirsiniz.`,
@@ -37,3 +37,4 @@ export const FAQ: { q: string; a: string }[] = [
     a: "Uygulamada Profil → Hesap → Hesabımı sil adımlarını izleyip onaylamanız yeterli. Uygulamaya erişemiyorsanız e-postayla da talep edebilirsiniz; ayrıntılar Hesap Silme sayfasındadır.",
   },
 ];
+}

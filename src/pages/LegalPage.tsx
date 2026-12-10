@@ -1,8 +1,7 @@
 import { Mail, Smartphone } from "lucide-react";
-import legalDocs from "virtual:legal-docs";
 import { Layout } from "../components/Layout";
 import { PageHeader } from "../components/PageHeader";
-import { app, companyField, formatDate } from "../site";
+import { app, companyField, formatDate, legalDocs } from "../site";
 import { legalRoutes } from "../routes";
 
 /** Hesap silme sayfasının en üstündeki iki yol (Google Play: "belirgin ve kolay bulunur"). */
@@ -128,7 +127,7 @@ export default function LegalPage({ slug }: { slug: string }) {
         <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
           <h2 className="text-[12px] font-bold tracking-[0.18em] text-gold-text uppercase">Yasal belgeler</h2>
           <ul className="mt-4 grid gap-x-8 sm:grid-cols-2 lg:grid-cols-4">
-            {legalRoutes.map((r) => (
+            {legalRoutes().map((r) => (
               <li key={r.path} className="border-b border-line">
                 <a
                   href={r.path}

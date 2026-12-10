@@ -1,7 +1,7 @@
 import { ArrowRight, BookOpen, Clock, Gamepad2, Gift, Leaf, MapPin, Navigation, Phone, Ticket } from "lucide-react";
 import { Layout } from "../components/Layout";
 import { ButtonLink, Eyebrow, Img, InstagramIcon, SectionTitle, StoreButtons } from "../components/ui";
-import { FAQ } from "../content/faq";
+import { faq } from "../content/faq";
 import { GAMES } from "../content/app";
 import { pathOf } from "../routes";
 import { business, loyalty, price, signatureItems } from "../site";
@@ -31,7 +31,7 @@ function Hero() {
             <div key={h.label}>
               <dt className="font-semibold text-muted">{h.label}</dt>
               <dd className="mt-1 font-display text-[22px] text-forest">
-                {h.open} – {h.close}
+                {h.time}
               </dd>
             </div>
           ))}
@@ -261,7 +261,7 @@ function Visit() {
               <span>
                 {business.hours.map((h) => (
                   <span key={h.label} className="block">
-                    <strong className="font-semibold">{h.label}:</strong> {h.open} – {h.close}
+                    <strong className="font-semibold">{h.label}:</strong> {h.time}
                   </span>
                 ))}
               </span>
@@ -298,7 +298,7 @@ function Faq() {
       <Eyebrow>Sık sorulanlar</Eyebrow>
       <SectionTitle id="faq-title">Merak edilenler</SectionTitle>
       <div className="mt-10 divide-y divide-line border-y border-line">
-        {FAQ.map((f) => (
+        {faq().map((f) => (
           <details key={f.q} className="group">
             <summary className="flex min-h-[60px] cursor-pointer list-none items-center justify-between gap-4 py-4 text-[17px] font-semibold text-olive [&::-webkit-details-marker]:hidden">
               {f.q}

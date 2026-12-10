@@ -17,7 +17,7 @@ export default function NotFoundPage() {
         </div>
         <h2 className="mt-16 text-[13px] font-bold tracking-[0.18em] text-gold-text uppercase">Yasal belgeler</h2>
         <ul className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[15px]">
-          {legalRoutes.map((r) => (
+          {legalRoutes().map((r) => (
             <li key={r.path}>
               <a href={r.path} className="inline-flex min-h-[36px] items-center text-green hover:underline">
                 {r.name}

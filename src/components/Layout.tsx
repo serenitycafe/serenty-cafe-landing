@@ -102,7 +102,7 @@ function Footer() {
               <span>
                 {business.hours.map((h) => (
                   <span key={h.label} className="block">
-                    {h.label}: {h.open}–{h.close}
+                    {h.label}: {h.time}
                   </span>
                 ))}
               </span>
@@ -119,7 +119,7 @@ function Footer() {
         <nav className="md:col-span-4" aria-label="Yasal belgeler">
           <h3 className="mb-4 text-[12px] font-bold tracking-[0.18em] text-gold-light uppercase">Yasal</h3>
           <ul className="space-y-1 text-[15px]">
-            {legalRoutes.map((r) => (
+            {legalRoutes().map((r) => (
               <li key={r.path}>
                 <a href={r.path} className="inline-flex min-h-[36px] items-center text-on-dark-muted hover:text-cream hover:underline">
                   {r.name}

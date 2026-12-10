@@ -1,10 +1,9 @@
 // Her sayfanın <head> etiketleri (title, description, canonical, Open Graph, JSON-LD),
-// sitemap.xml ve robots.txt. Yalnızca build sırasında çalışır.
-import legalDocs from "virtual:legal-docs";
-import { FAQ } from "./content/faq";
+// sitemap.xml ve robots.txt. Build sırasında (prerender) ve yayında (worker) çalışır; o anki veriyi kullanır.
+import { faq } from "./content/faq";
 import { GAMES } from "./content/app";
-import { ROUTES, NOT_FOUND, type RouteDef } from "./routes";
-import { app, business, company, menu, SITE_URL, telHref } from "./site";
+import { routes, NOT_FOUND, type RouteDef } from "./routes";
+import { app, business, company, legalDocs, menu, SITE_URL, telHref } from "./site";
 
 const url = (path: string) => `${SITE_URL}${path}`;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -18,9 +17,9 @@ const ID = {
 const DEFAULT_IMAGE = "/og.jpg";
 const IMAGE_ALT = "Serenity Cafe — Harbiye, Defne / Hatay'da bir kahve evi";
 
-/** "00:00" kapanışını Google "ertesi gün" olarak okur (kapanış < açılış). */
+/** "00:00" kapanışını Google "ertesi gün" olarak okur (kapanış < açılış). Tanınmayan satırlar atlanır. */
 function openingHours() {
-  return business.hours.map((h) => ({
+  return business.hours.filter((h) => h.days.length && h.open && h.close).map((h) => ({
     "@type": "OpeningHoursSpecification",
     dayOfWeek: h.days.map((d) => `https://schema.org/${d}`),
     opens: h.open,
@@ -111,7 +110,7 @@ function faqNode(pageUrl: string) {
     "@type": "FAQPage",
     "@id": `${pageUrl}#faq`,
     inLanguage: "tr-TR",
-    mainEntity: FAQ.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
+    mainEntity: faq().map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
   };
 }
 
@@ -183,7 +182,7 @@ export function headTags(route: RouteDef | null) {
 }
 
 export function sitemapXml(buildDate: string) {
-  const entries = ROUTES.map((r) => {
+  const entries = routes().map((r) => {
     const doc = r.legalSlug ? legalDocs.find((d) => d.slug === r.legalSlug) : undefined;
     const lastmod = doc?.updated ?? buildDate;
     const priority = r.key === "home" ? "1.0" : r.key === "legal" ? "0.5" : "0.8";
