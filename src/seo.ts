@@ -44,7 +44,7 @@ function cafe() {
     ...(company.email ? { email: company.email } : {}),
     address: {
       "@type": "PostalAddress",
-      streetAddress: business.neighborhood,
+      streetAddress: business.address,
       addressLocality: business.district,
       addressRegion: business.city,
       addressCountry: "TR",
