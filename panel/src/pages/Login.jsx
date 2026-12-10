@@ -21,12 +21,20 @@ export default function Login({ onSuccess }) {
     try {
       const res = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
       if (res.error) {
+        const m = res.error.message || "";
+        const code = res.error.code || "";
         throw new Error(
-          /rate|too many/i.test(res.error.message)
-            ? "Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar dene."
-            : /fetch|network/i.test(res.error.message)
-              ? "Sunucuya ulaşılamadı. İnternet bağlantını kontrol et."
-              : "E-posta veya şifre hatalı.",
+          code === "invalid_credentials" || /invalid login credentials/i.test(m)
+            ? "E-posta veya şifre hatalı."
+            : /rate|too many/i.test(m)
+              ? "Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar dene."
+              : /fetch|network/i.test(m)
+                ? "Sunucuya ulaşılamadı. İnternet bağlantını kontrol et."
+                : /api ?key/i.test(m)
+                  ? "Panel yapılandırması hatalı: VITE_SUPABASE_ANON_KEY geçersiz ya da başka bir projeye ait. Cloudflare Build değişkenlerini kontrol et."
+                  : /not confirmed/i.test(m)
+                    ? "Bu hesabın e-postası doğrulanmamış."
+                    : `Giriş yapılamadı: ${m || "bilinmeyen hata"}`,
         );
       }
       if (!(await fetchPanelAccess())) {
