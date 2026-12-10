@@ -4,34 +4,48 @@
 // Panelin Supabase değişkenleri (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) DERLEME sırasında gerekir:
 // Workers Builds → Settings → Build → Variables and secrets.
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "serenty-landing",
-  "main": "worker/index.js",
-  "compatibility_date": "2026-12-10",
-  "assets": {
-    "directory": "./dist",
-    "binding": "ASSETS",
-    "html_handling": "auto-trailing-slash",
-    "not_found_handling": "404-page",
-    // Sayfalar (ve sitemap.xml) worker'dan geçer: panelin güncel verisiyle çizilir (worker/index.js).
-    // Dosyalar (CSS, yazı tipi, görsel…) doğrudan sunulur; başlıklarını public/_headers belirler.
-    "run_worker_first": [
-      "/*",
-      "!/_app/*",
-      "!/img/*",
-      "!/app-download/*",
-      "!/app-download.js",
-      "!/favicon.png",
-      "!/apple-touch-icon.png",
-      "!/icon-192.png",
-      "!/icon-512.png",
-      "!/og.jpg",
-      "!/site.webmanifest",
-      "!/robots.txt"
-    ]
-  },
-  // Panelden yüklenen görseller (menü, kampanya, içerik, bildirim…): https://<alan adı>/media/<modül>/<dosya>
-  // Bucket Cloudflare panelinde oluşturulur: R2 → Create bucket → serenity-media. Erişim anahtarı gerekmez.
-  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "serenity-media" }],
-  "observability": { "enabled": true }
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "serenty-landing",
+	"main": "worker/index.js",
+	"compatibility_date": "2026-12-10",
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"html_handling": "auto-trailing-slash",
+		"not_found_handling": "404-page",
+		// Sayfalar (ve sitemap.xml) worker'dan geçer: panelin güncel verisiyle çizilir (worker/index.js).
+		// Dosyalar (CSS, yazı tipi, görsel…) doğrudan sunulur; başlıklarını public/_headers belirler.
+		"run_worker_first": [
+			"/*",
+			"!/_app/*",
+			"!/img/*",
+			"!/app-download/*",
+			"!/app-download.js",
+			"!/favicon.png",
+			"!/apple-touch-icon.png",
+			"!/icon-192.png",
+			"!/icon-512.png",
+			"!/og.jpg",
+			"!/site.webmanifest",
+			"!/robots.txt"
+		]
+	},
+	// Panelden yüklenen görseller (menü, kampanya, içerik, bildirim…): https://<alan adı>/media/<modül>/<dosya>
+	// Bucket Cloudflare panelinde oluşturulur: R2 → Create bucket → serenity-media. Erişim anahtarı gerekmez.
+	// Bucket AB veri yetki alanında (R2 panelinde "EU" etiketi) oluşturuldu: jurisdiction yazılmazsa
+	// Cloudflare bucket'ı varsayılan bölgede arar ve deploy "bucket not found [10085]" ile düşer.
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "serenity-media",
+			"jurisdiction": "eu"
+		},
+		{
+			"bucket_name": "serenity-media",
+			"binding": "serenity_media"
+		}
+	],
+	"observability": {
+		"enabled": true
+	}
 }
