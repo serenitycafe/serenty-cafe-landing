@@ -43,10 +43,19 @@ export function Img({
 }
 
 /** Bölüm üst etiketi (Manrope, büyük harf, aralıklı). */
+/**
+ * Sayfa dili Türkçe olduğu için büyük harfe çevirmede "i" → "İ" olur. Marka adı ("Serenity") İngilizce
+ * kurala göre "SERENITY" yazılsın diye lang="en" içine alınır.
+ */
+function brandSafe(node: ReactNode): ReactNode {
+  if (typeof node !== "string" || !node.includes("Serenity")) return node;
+  return node.split(/(Serenity)/).map((part, i) => (part === "Serenity" ? <span key={i} lang="en">{part}</span> : part));
+}
+
 export function Eyebrow({ children, tone = "light" }: { children: ReactNode; tone?: "light" | "dark" }) {
   return (
     <p className={`mb-4 text-[12px] font-bold tracking-[0.18em] uppercase ${tone === "dark" ? "text-gold-light" : "text-gold-text"}`}>
-      {children}
+      {Array.isArray(children) ? children.map(brandSafe) : brandSafe(children)}
     </p>
   );
 }
@@ -138,7 +147,7 @@ export function StoreButtons({ tone = "light", className = "" }: { tone?: "light
             <a href={href} rel="noopener noreferrer" className={`${base} ${live} transition-colors`}>
               <Icon className="size-6 shrink-0" />
               <span className="leading-tight">
-                <span className="block text-[11px] font-semibold opacity-80">{sub}</span>
+                <span className="block text-[12px] font-semibold opacity-80">{sub}</span>
                 <span className="block text-[16px] font-bold">{label}</span>
               </span>
             </a>
@@ -146,7 +155,7 @@ export function StoreButtons({ tone = "light", className = "" }: { tone?: "light
             <span className={`${base} ${soon}`} aria-label={`${label}: yakında`}>
               <Icon className="size-6 shrink-0 opacity-70" />
               <span className="leading-tight">
-                <span className="block text-[11px] font-semibold opacity-85">Yakında</span>
+                <span className="block text-[12px] font-semibold opacity-85">Yakında</span>
                 <span className="block text-[16px] font-bold">{label}</span>
               </span>
             </span>

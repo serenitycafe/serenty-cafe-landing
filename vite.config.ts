@@ -82,6 +82,8 @@ export default defineConfig(({ isSsrBuild }) => ({
   build: {
     outDir: "dist",
     assetsDir: "_app",
+    // Yazı tipleri CSS'e data: URI olarak gömülmesin: sitenin CSP'si (font-src 'self') bunları engeller.
+    assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
     copyPublicDir: !isSsrBuild,
   },
 }));

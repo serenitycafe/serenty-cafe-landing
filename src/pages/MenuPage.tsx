@@ -39,7 +39,7 @@ export default function MenuPage() {
                     <div className="flex items-baseline justify-between gap-4">
                       <h3 className="text-[17px] font-bold text-olive">
                         {it.name}
-                        {it.signature && <span className="ml-2 align-middle text-[11px] font-bold tracking-[0.14em] text-gold-text uppercase">İmza</span>}
+                        {it.signature && <span className="ml-2 align-middle text-[12px] font-bold tracking-[0.14em] text-gold-text uppercase">İmza</span>}
                       </h3>
                       <p className="font-semibold whitespace-nowrap text-gold-text">{price(it.price)}</p>
                     </div>

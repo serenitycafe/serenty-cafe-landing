@@ -8,7 +8,7 @@ export function PageHeader({ eyebrow, title, intro, crumb }: { eyebrow: string; 
       <nav aria-label="Konum" className="mb-8 text-[13px] text-muted">
         <ol className="flex flex-wrap items-center gap-2">
           <li>
-            <a href="/" className="hover:text-green hover:underline">
+            <a href="/" className="-mx-2 -my-2 inline-flex min-h-11 items-center px-2 hover:text-green hover:underline">
               Ana sayfa
             </a>
           </li>
