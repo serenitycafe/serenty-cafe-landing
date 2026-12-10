@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { LEGAL_DIR, loadLegalDocs, missingConfigFields } from "./scripts/legal.mjs";
+import { LEGAL_DIR, loadLegalDocs } from "./scripts/legal.mjs";
 import { renderMarkdown } from "./scripts/markdown.mjs";
 import config from "./site.config.mjs";
 
@@ -18,7 +18,7 @@ function loudWarning(lines: string[]) {
 /**
  * Yasal metinler: src/content/legal/*.md → (scripts/legal.mjs ile yer tutucular doldurulur)
  * → HTML (scripts/markdown.mjs). Sayfalar `virtual:legal-docs` modülünden okur.
- * Ayrıca build başında eksik config alanlarını denetler.
+ * Bunlar varsayılandır: yayında yönetim panelindeki metinler kullanılır (src/live.ts).
  */
 function legal(): Plugin {
   let ssr = false;
@@ -30,15 +30,7 @@ function legal(): Plugin {
     buildStart() {
       for (const f of loadLegalDocs().map((d) => `${LEGAL_DIR}/${d.slug}.md`)) this.addWatchFile(f);
       if (ssr) return;
-      const missing = missingConfigFields();
-      if (missing.length) {
-        loudWarning([
-          "UYARI: site.config.mjs içinde doldurulmamış alanlar var:",
-          ...missing.map((k) => `  - ${k}`),
-          "Bu alanlar sitede ve yasal metinlerde \"[… girilecek]\" olarak görünür.",
-          "Mağaza incelemesine göndermeden ÖNCE doldurun.",
-        ]);
-      }
+      // Eksik şirket bilgileri (panel verisiyle birlikte) scripts/prerender.mjs sonunda raporlanır.
       if (!config.app.appStoreUrl || !config.app.googlePlayUrl) {
         loudWarning([
           "BİLGİ: Mağaza bağlantıları eksik (app.appStoreUrl / app.googlePlayUrl).",

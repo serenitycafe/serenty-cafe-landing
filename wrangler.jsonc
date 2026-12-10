@@ -1,4 +1,5 @@
 // Cloudflare Workers yayını: tanıtım sitesi (/) + yönetim paneli (/serenity-p/).
+// Site sayfaları her istekte panelin verisiyle çizilir; Supabase değişkenleri build sırasında koda gömülür.
 // Derleme: `npm run build` → dist/ (site) ve dist/serenity-p/ (panel). Yayın: `npx wrangler deploy`.
 // Panelin Supabase değişkenleri (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) DERLEME sırasında gerekir:
 // Workers Builds → Settings → Build → Variables and secrets.
@@ -12,7 +13,22 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/serenity-p", "/serenity-p/*"]
+    // Sayfalar (ve sitemap.xml) worker'dan geçer: panelin güncel verisiyle çizilir (worker/index.js).
+    // Dosyalar (CSS, yazı tipi, görsel…) doğrudan sunulur; başlıklarını public/_headers belirler.
+    "run_worker_first": [
+      "/*",
+      "!/_app/*",
+      "!/img/*",
+      "!/app-download/*",
+      "!/app-download.js",
+      "!/favicon.png",
+      "!/apple-touch-icon.png",
+      "!/icon-192.png",
+      "!/icon-512.png",
+      "!/og.jpg",
+      "!/site.webmanifest",
+      "!/robots.txt"
+    ]
   },
   "observability": { "enabled": true }
 }
