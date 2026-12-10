@@ -37,8 +37,7 @@
 	"r2_buckets": [
 		{
 			"binding": "MEDIA",
-			"bucket_name": "serenity-media",
-			"jurisdiction": "eu"
+			"bucket_name": "serenity-media"
 		},
 		{
 			"bucket_name": "serenity-media",
