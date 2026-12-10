@@ -1,0 +1,101 @@
+/* =============================================================================
+   Ayarlar (SettingsPanel) — Koordinat styles.css'te olmayan, Serenity ek
+   modüllerinin (Oyun & Çark, Şirket & Site, Denetim, Gelişmiş) küçük sınıfları.
+   Yalnız token renkleri kullanılır.
+   ============================================================================= */
+
+.st-readonly { margin-top: 0; }
+
+/* Form ızgarasında iki sütunu kaplayan alan */
+.settings-grid-2 > .st-span-2 { grid-column: 1 / -1; }
+.settings-grid-2 + .toggle-row,
+.toggle-row + .settings-grid-2 { margin-top: 12px; }
+.field select.filter-select { width: 100%; }
+.field textarea { resize: vertical; }
+
+/* Kart başlığında birden çok kontrol (ay seçici + buton) */
+.st-head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.st-month { padding: 9px 12px; font-family: var(--mono); color-scheme: var(--color-scheme); }
+
+/* ---- Oyunlar: aç/kapa satırında renk örneği + düzenle butonu ---- */
+.st-game-swatch { width: 38px; height: 38px; border-radius: 12px; flex: 0 0 auto; border: 1px solid var(--line); }
+.st-grow { flex: 1; min-width: 0; }
+.st-row-end { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.st-pill-gap { margin-left: 8px; vertical-align: 1px; }
+
+.st-modal { width: min(94vw, 560px); max-height: 92vh; overflow-y: auto; }
+.st-game-preview {
+  display: flex; flex-direction: column; gap: 4px; position: relative;
+  padding: 18px 18px 20px; border-radius: 16px; color: #FFFFFF;
+}
+.st-game-preview b { font-size: 18px; font-weight: 800; }
+.st-game-preview span { font-size: 13px; opacity: 0.85; }
+.st-game-preview i {
+  position: absolute; top: 12px; right: 12px; font-style: normal; font-size: 11px; font-weight: 800;
+  padding: 3px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.22);
+}
+.st-color { display: flex; gap: 8px; align-items: center; }
+.st-color input[type="color"] {
+  width: 44px; height: 42px; flex: 0 0 auto; padding: 3px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+}
+.st-color input:not([type="color"]) { font-family: var(--mono); }
+
+/* ---- Günün Çarkı ---- */
+.st-wheel { position: relative; width: 64px; height: 64px; flex: 0 0 auto; }
+.st-wheel-disc { width: 100%; height: 100%; border-radius: 50%; border: 2px solid var(--line); }
+.st-wheel-hub {
+  position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+  border-radius: 50%; background: var(--panel); border: 2px solid var(--line);
+}
+.st-tone { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line); flex: 0 0 auto; }
+.st-prob { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-prob-bar { width: 70px; height: 6px; border-radius: 999px; background: var(--inset-h); overflow: hidden; }
+.st-prob-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.st-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 860px) { .st-grid-2 { grid-template-columns: 1fr; } }
+
+/* ---- Şirket & Site: çalışma saatleri ---- */
+.st-hours { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.st-hours-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+.st-hours-row input {
+  width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); color: var(--ink); font-size: 14px;
+}
+.st-hours-row input:focus { outline: none; border-color: var(--accent); }
+.st-hours-add { align-self: flex-start; }
+
+/* ---- Denetim kaydı ---- */
+.dtable tbody tr.st-click { cursor: pointer; }
+.st-expand {
+  width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--dim); cursor: pointer; font-size: 12px;
+}
+.st-expand:hover { border-color: var(--accent); color: var(--accent-ink); }
+.dtable tbody tr.st-detail-row:hover { background: transparent; }
+.st-json {
+  margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--inset);
+  border: 1px solid var(--line); color: var(--ink); font-family: var(--mono); font-size: 12px;
+  line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto;
+}
+.st-code {
+  font-family: var(--mono); font-size: 12.5px; padding: 2px 6px; border-radius: 6px;
+  background: var(--inset); border: 1px solid var(--line); color: var(--ink);
+}
+
+/* ---- Gelişmiş ---- */
+.st-adv-list { display: flex; flex-direction: column; }
+.st-adv-row {
+  display: grid; grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.2fr); gap: 16px;
+  padding: 14px 0; border-top: 1px solid var(--line);
+}
+.st-adv-row:first-child { border-top: none; padding-top: 0; }
+.st-adv-row.dirty .st-code { border-color: var(--accent); }
+.st-adv-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.st-adv-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.st-adv-value { gap: 8px; min-width: 0; }
+.st-adv-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.st-mono { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
+.st-invalid { border-color: var(--danger) !important; }
+.st-err { color: var(--danger); }
+@media (max-width: 760px) { .st-adv-row { grid-template-columns: 1fr; } }

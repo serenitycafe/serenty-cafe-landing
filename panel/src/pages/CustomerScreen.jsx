@@ -1,26 +1,45 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import QRCode from "qrcode";
-import { LEGACY } from "../lib/loyalty";
+import { STAMP_GOAL } from "../lib/supabase";
 
 // Müşteri ekranı (2. monitör) — SADECE QR + kısa metin.
 // Token'ı ana kasa penceresinden alır:
 //   • Presentation API receiver (navigator.presentation.receiver) üzerinden, veya
 //   • window.opener postMessage (yeni pencere fallback'i) üzerinden.
-// Kendi başına Supabase'e bağlanmaz; token'ı yalıp QR çizer. Böylece yetki/oturum
+// Kendi başına Supabase'e bağlanmaz; token'ı alıp QR çizer. Böylece yetki/oturum
 // ana pencerede kalır, bu ekran "aptal" bir görüntüleyicidir.
+// Serenity QR yükü (issue_qr_token → payload). Başka bir içerik çizilmez.
+const PAYLOAD_RE = /^SERENITY:QR:[A-Za-z0-9]{20,40}$/;
+const QR_COLOR = { dark: "#193B24", light: "#ffffff" };
+
+/** Kasadan gelen sonucu yalnız beklenen alanlarla, sınırlı uzunlukta al. */
+function cleanResult(r) {
+  if (!r || typeof r !== "object") return null;
+  const n = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(999, Number(v))) : 0);
+  return {
+    name: typeof r.name === "string" ? r.name.slice(0, 40) : "",
+    stamps: n(r.stamps),
+    count: Math.max(1, n(r.count)),
+    freeUsed: !!r.freeUsed,
+    earnedFree: !!r.earnedFree,
+    freeRemaining: n(r.freeRemaining),
+    coupon: typeof r.coupon === "string" ? r.coupon.slice(0, 80) : null,
+  };
+}
+
 export default function CustomerScreen() {
   const canvasRef = useRef(null);
   const [token, setToken] = useState(null);
-  // Bu QR kaç damga basacak (kasa girdi). 1 ise ekstra bir şey yazılmıyor.
+  // Bu QR kaç yaprak verecek (kasa girdi). 1 ise ekstra bir şey yazılmıyor.
   const [count, setCount] = useState(1);
   /**
-   * Damga eşiği — KASADAN gelir (qr-token mesajı).
+   * Yaprak hedefi — KASADAN gelir (qr-token mesajı).
    *
    * ⚠️ Bu ekran Supabase'e BAĞLANMIYOR (bilinçli: yetki/oturum ana pencerede
-   * kalsın, burası "aptal görüntüleyici" olsun). Bu yüzden eşiği kendisi
-   * okuyamaz; kasa penceresi mesajla bildiriyor. Mesaj gelmezse LEGACY (5).
+   * kalsın, burası "aptal görüntüleyici" olsun). Bu yüzden hedefi kendisi
+   * okuyamaz; kasa penceresi mesajla bildiriyor. Mesaj gelmezse STAMP_GOAL (8).
    */
-  const [stampsPerCard, setStampsPerCard] = useState(LEGACY.stampsPerCard);
+  const [stampsPerCard, setStampsPerCard] = useState(STAMP_GOAL);
   const [ready, setReady] = useState(false);
   const [result, setResult] = useState(null); // okutma sonucu (indirim + kart)
   const resultTimer = useRef(null);
@@ -39,23 +58,30 @@ export default function CustomerScreen() {
     QRCode.toCanvas(canvasRef.current, token, {
       width: 520,
       margin: 1,
-      color: { dark: "#2B1000", light: "#ffffff" },
+      color: QR_COLOR,
+      errorCorrectionLevel: "M",
     }).catch(() => {});
   }, [token]);
+
+  useEffect(() => {
+    document.title = "Serenity Cafe — Müşteri ekranı";
+  }, []);
 
   useEffect(() => {
     const handleMessage = (data) => {
       if (!data || typeof data !== "object") return;
       if (data.type === "qr-token") {
-        setToken(data.token || null);
-        setCount(data.count || 1);
-        if (data.stampsPerCard) setStampsPerCard(data.stampsPerCard);
+        if (typeof data.token !== "string" || !PAYLOAD_RE.test(data.token)) return;
+        setToken(data.token);
+        setCount(Math.max(1, Math.min(10, Number(data.count) || 1)));
+        const goal = Number(data.stampsPerCard);
+        if (goal > 0 && goal <= 50) setStampsPerCard(goal);
         setReady(true);
       } else if (data.type === "qr-result") {
         // Okutulan QR ekranda kalmaz: sıradaki müşteri onu okutup "Bu QR
         // zaten kullanıldı" alıyordu. Kasa "Yeni QR" basınca yenisi gelir.
         setToken(null);
-        showResult(data.result || null);
+        showResult(cleanResult(data.result));
       } else if (data.type === "qr-clear") {
         setToken(null); // süre doldu
       }
@@ -95,6 +121,7 @@ export default function CustomerScreen() {
     // pencereye sahte QR/sonuç gönderemesin.
     const onWinMsg = (e) => {
       if (e.origin !== window.location.origin) return;
+      if (window.opener && e.source !== window.opener) return;
       handleMessage(e.data);
     };
     window.addEventListener("message", onWinMsg);
@@ -123,65 +150,32 @@ export default function CustomerScreen() {
 
   return (
     <div className="cust-screen">
-      {/* Okutma sonucu overlay'i (indirim + kart durumu) */}
-      {/* DOĞUM GÜNÜ PASTASI — ayrı kutlama ekranı.
-          Damga/kahve özeti GÖSTERİLMEZ: pasta teslimi damga eklemiyor, hepsi
-          0 gelir ve müşteriye "0/5 damga" demek kutlamayı bozardı. */}
-      {result && result.birthday && (
-        <div className="cust-result reward">
-          <div className="cr-icon">🎂</div>
-          <div className="cr-name">
-            {result.name ? `İyi ki doğdun ${result.name}!` : "İyi ki doğdun!"}
-          </div>
-          <div className="cr-msg">Doğum günü pastan bizden 🎂</div>
-          <div className="cr-free">Dilediğin pastayı seç — afiyet olsun</div>
-        </div>
-      )}
-
-      {result && !result.birthday && (
+      {/* Okutma sonucu overlay'i (kart durumu) */}
+      {result && (
         <div
           className={
             "cust-result" +
-            (result.freeUsed || result.earnedFree ? " reward" : "")
+            (result.freeUsed || result.earnedFree || result.coupon ? " reward" : "")
           }
         >
           <div className="cr-icon">
-            {result.freeUsed ? "🎁" : result.earnedFree ? "🎉" : "✓"}
+            {result.freeUsed ? "🎁" : result.coupon ? "🏷️" : result.earnedFree ? "🎉" : "✓"}
           </div>
           <div className="cr-name">{result.name || "Hoş geldin"}</div>
-          {/* ⚠️ "kazandın" DEĞİL "indirimin var": indirim o an kazanılan bir
-              ödül değil, seviyenin süregelen hakkı. Her okutmada "kazandın"
-              demek, müşteriye her seferinde yeni bir şey verildiği izlenimi
-              yaratıyordu. Seviye adı da eklendi — hakkın nereden geldiği
-              görünsün. */}
-          {result.discount > 0 && (
-            <div className="cr-discount">
-              {result.tierName ? `${result.tierName} • ` : ""}
-              %{result.discount} indirimin var
-            </div>
-          )}
-          {/* Hava / mikro kampanya (Akıllı Modüller): müşteriye fırsatı göster. */}
-          {result.promo && (
-            <div className="cr-discount cr-promo">
-              ⚡ {result.promo.title}
-              {result.promo.bonus_stamps > 0 ? ` • +${result.promo.bonus_stamps} bonus damga` : ""}
-              {result.promo.free_coffees > 0 ? ` • +${result.promo.free_coffees} ücretsiz kahve hediye` : ""}
-              {result.promo.discount_percent > 0
-                ? ` • ${result.promo.discount_label ? result.promo.discount_label + " " : ""}%${result.promo.discount_percent} indirim`
-                : ""}
-            </div>
-          )}
+          {result.coupon && <div className="cr-discount">{result.coupon}</div>}
           <div className="cr-msg">
             {result.freeUsed
-              ? `${result.count > 1 ? result.count + " kahve" : "Bu kahve"} bizden ☕`
+              ? "Bu kahve bizden ☕"
+              : result.coupon
+              ? "Kuponun kullanıldı — afiyet olsun!"
               : result.earnedFree
               ? "Kartın doldu! Sonraki kahven bizden 🎉"
               : `${
-                  result.count > 1 ? result.count + " kahve" : "Kahven"
-                } eklendi • ${result.stamps ?? 0}/${stampsPerCard} damga`}
+                  result.count > 1 ? result.count + " yaprak" : "Yaprağın"
+                } eklendi • ${result.stamps ?? 0}/${stampsPerCard} yaprak`}
           </div>
           {result.freeRemaining > 0 && !result.earnedFree && (
-            <div className="cr-free">🎁 {result.freeRemaining} ücretsiz hakkın var</div>
+            <div className="cr-free">🎁 {result.freeRemaining} ücretsiz kahve hakkın var</div>
           )}
         </div>
       )}
@@ -189,20 +183,20 @@ export default function CustomerScreen() {
       <div className="cust-inner">
         <div className="cust-qrbox">
           {token ? (
-            <canvas ref={canvasRef} width={520} height={520} />
+            <canvas ref={canvasRef} width={520} height={520} role="img" aria-label="Huzur Kartı QR kodu" />
           ) : (
             <div className="cust-waiting">
               {ready ? "QR bekleniyor…" : "Bağlanıyor…"}
             </div>
           )}
         </div>
-        <div className="cust-title">Kahve Dostu</div>
+        <div className="cust-title">Huzur Kartı</div>
         <div className="cust-sub">
           Uygulamandaki <b>QR Okut</b> ekranıyla bu kodu tara
         </div>
-        {/* Çoklu alımda müşteri kaç damga alacağını OKUTMADAN ÖNCE görsün. */}
-        {count > 1 && (
-          <div className="cust-count">{count} kahve · {count} damga</div>
+        {/* Çoklu alımda müşteri kaç yaprak alacağını OKUTMADAN ÖNCE görsün. */}
+        {token && count > 1 && (
+          <div className="cust-count">{count} kahve · {count} yaprak</div>
         )}
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { supabase } from "../lib/supabase";
+import { rpc, errText } from "../lib/api";
 import { useStampGoal } from "../lib/useStampGoal";
 import { useToast } from "../components/Toast.jsx";
 
@@ -7,19 +8,36 @@ const PAGE_SIZE = 12;
 
 // Sıralanabilir kolonlar (başlığa tıklayınca sıralama).
 //
-// `sortField`: kolon adı DB alanından farklıysa eşleme. Sıralama SUNUCUDA
-// yapılıyor (Supabase .order) çünkü tablo sayfalanmış — istemcide sıralamak
-// yalnızca görünen sayfayı sıralar ve yanlış sonuç verir.
+// Serenity: liste admin_customers RPC'sinden gelir (profiles + loyalty_accounts).
+// Sıralama SUNUCUDA yapılır (tablo sayfalanmış). `sort`: RPC'nin p_sort değeri,
+// `nativeDir`: RPC'nin o anahtar için sıraladığı yön. Ters yön istenirse aynı
+// sıralamanın SONUNDAN sayfa okunup ters çevrilir (bkz. fetchCustomers).
+// Ücretsiz kahve için RPC'de sıralama yok → sıralanamaz.
 const COLUMNS = [
-  { key: "name", label: "Müşteri", sortable: true },
-  // Damga hücresi current_stamps kadar noktayı dolduruyor → o alanla sıralanır.
-  { key: "stamps", label: "Damga", sortable: true, sortField: "current_stamps" },
-  { key: "total_coffees", label: "Toplam", sortable: true },
-  // Ücretsiz = earned - used. DB'de free_coffees_available generated column'u
-  // aynı formülü tutuyor ve indeksli (supabase/migrations_admin_panel.sql).
-  { key: "free", label: "Ücretsiz", sortable: true, sortField: "free_coffees_available" },
-  { key: "updated_at", label: "Son aktivite", sortable: true },
+  { key: "name", label: "Müşteri", sortable: true, sort: "name", nativeDir: "asc" },
+  // Yaprak hücresi karttaki yaprak kadar noktayı dolduruyor → o alanla sıralanır.
+  { key: "stamps", label: "Yaprak", sortable: true, sort: "stamps", nativeDir: "desc" },
+  { key: "total_coffee", label: "Toplam", sortable: true, sort: "coffee", nativeDir: "desc" },
+  { key: "free", label: "Ücretsiz", sortable: false },
+  { key: "last_purchase_at", label: "Son aktivite", sortable: true, sort: "last_purchase", nativeDir: "desc" },
 ];
+
+// admin_customers'tan bir sayfa getirir. Ters yönde: önce toplam alınır, sonra
+// sıralamanın sonundan ilgili dilim okunup ters çevrilir (sayfalama doğru kalır).
+export async function fetchCustomers({ search, filter, sort, reverse, page, pageSize }) {
+  const base = { p_search: search || null, p_filter: filter || "all", p_sort: sort };
+  if (!reverse) {
+    const d = await rpc("admin_customers", { ...base, p_limit: pageSize, p_offset: page * pageSize });
+    return { rows: d?.rows || [], total: d?.total || 0 };
+  }
+  const head = await rpc("admin_customers", { ...base, p_limit: 1, p_offset: 0 });
+  const total = head?.total || 0;
+  const end = total - page * pageSize;
+  if (end <= 0) return { rows: [], total };
+  const start = Math.max(0, end - pageSize);
+  const d = await rpc("admin_customers", { ...base, p_limit: end - start, p_offset: start });
+  return { rows: [...(d?.rows || [])].reverse(), total: d?.total ?? total };
+}
 
 function displayName(u) {
   const n = `${u.first_name || ""} ${u.last_name || ""}`.trim();
@@ -32,18 +50,16 @@ function shortName(u) {
   return displayName(u);
 }
 function freeOf(u) {
-  return Math.max(0, (u.free_coffees_earned || 0) - (u.free_coffees_used || 0));
+  return Math.max(0, u.rewards || 0);
 }
 
 export default function AdminPanel() {
-  // Damga eşiği panel ayarından (5 | 10) — sabit değil, bkz. useStampGoal.
+  // Yaprak hedefi panel ayarından (loyalty.stamp_goal) — sabit değil, bkz. useStampGoal.
   const STAMP_GOAL = useStampGoal();
   // ⚠️ REALTIME CALLBACK İÇİN REF GEREKLİ.
-  // Aşağıdaki abonelik effect'i `[loadToday]` ile kurulu ve eşiği closure'dan
-  // okuyor. Eşik ayar yüklendikten SONRA (5 → 10) değiştiği için, doğrudan
-  // değişkeni kullanmak canlı okutma şeridinde ESKİ değeri (5) dondururdu.
-  // Effect'i eşiğe bağlamak ise her ayar yüklemesinde Realtime kanalını
-  // yeniden kurardı — gereksiz ve okutma bildirimini kaçırma riski.
+  // Aşağıdaki abonelik effect'i `[loadToday]` ile kurulu ve hedefi closure'dan
+  // okuyor. Hedef ayar yüklendikten SONRA değişebildiği için, doğrudan
+  // değişkeni kullanmak canlı okutma şeridinde ESKİ değeri dondururdu.
   const stampGoalRef = useRef(STAMP_GOAL);
   stampGoalRef.current = STAMP_GOAL;
   const [users, setUsers] = useState([]);
@@ -52,7 +68,7 @@ export default function AdminPanel() {
 
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [sortCol, setSortCol] = useState("updated_at");
+  const [sortCol, setSortCol] = useState("last_purchase_at");
   const [sortDir, setSortDir] = useState("desc");
   const [onlyFree, setOnlyFree] = useState(false);
   const [page, setPage] = useState(0);
@@ -63,11 +79,18 @@ export default function AdminPanel() {
   const [today, setToday] = useState(null);
   const channelRef = useRef(null);
   const liveTimer = useRef(null);
+  // Realtime karşılaştırması için son bilinen hesap değerleri (user_id → hesap).
+  // loyalty_accounts yayınında payload.old yalnız anahtarı taşır; artışı
+  // (okutma / ücretsiz kullanım) buradaki önceki değerle anlarız.
+  const seenRef = useRef(new Map());
+  const usersRef = useRef([]);
+  usersRef.current = users;
   const toast = useToast();
 
   // Bugünün özetini yükle. Gün başlangıcı Türkiye saatine (UTC+3, DST yok)
   // göre hesaplanır — kasa bilgisayarı farklı saat dilimindeyse bile "bugün"
   // TR takvim günüyle aynı olsun (analiz sayfasıyla tutarlı).
+  // analytics yetkisi olmayan personelde RPC 'forbidden' döner → şerit gizli kalır.
   const loadToday = useCallback(async () => {
     const TR_OFFSET_MS = 3 * 60 * 60 * 1000;
     const trNow = new Date(Date.now() + TR_OFFSET_MS);
@@ -95,52 +118,29 @@ export default function AdminPanel() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    let q = supabase
-      .from("profiles")
-      .select(
-        "id, first_name, last_name, email, phone, current_stamps, total_coffees, free_coffees_earned, free_coffees_used, updated_at, created_at, admin_sort_priority",
-        { count: "exact" }
-      );
-
-    if (debouncedQuery) {
-      const safe = debouncedQuery.replace(/[%,()]/g, " ").trim();
-      if (safe) {
-        const like = `%${safe}%`;
-        q = q.or(
-          `first_name.ilike.${like},last_name.ilike.${like},email.ilike.${like},phone.ilike.${like}`
-        );
+    const col = COLUMNS.find((c) => c.key === sortCol);
+    try {
+      const { rows, total: t } = await fetchCustomers({
+        search: debouncedQuery,
+        filter: onlyFree ? "reward" : "all",
+        sort: col?.sort || "last_purchase",
+        reverse: !!col && sortDir !== col.nativeDir,
+        page,
+        pageSize: PAGE_SIZE,
+      });
+      setUsers(rows);
+      setTotal(t);
+      for (const r of rows) {
+        seenRef.current.set(r.id, {
+          stamps: r.stamps,
+          rewards: r.rewards,
+          total_coffee: r.total_coffee,
+          rewards_redeemed: r.rewards_redeemed,
+        });
       }
-    }
-
-    if (onlyFree) q = q.gt("free_coffees_available", 0);
-
-    // BİRİNCİL sıralama: test hesabı (admin_sort_priority=1) her zaman en sonda.
-    // Diğer herkes (0) önce gelir; sonra seçili sütuna göre sıralanır.
-    q = q.order("admin_sort_priority", { ascending: true });
-
-    const asc = sortDir === "asc";
-    if (sortCol === "name") {
-      q = q
-        .order("first_name", { ascending: asc, nullsFirst: false })
-        .order("last_name", { ascending: asc, nullsFirst: false });
-    } else {
-      // Kolon adı DB alanından farklıysa COLUMNS'taki sortField kullanılır
-      // (ör. "stamps" → current_stamps, "free" → free_coffees_available).
-      const field =
-        COLUMNS.find((c) => c.key === sortCol)?.sortField || sortCol;
-      q = q.order(field, { ascending: asc, nullsFirst: false });
-    }
-
-    const start = page * PAGE_SIZE;
-    q = q.range(start, start + PAGE_SIZE - 1);
-
-    const { data, error, count } = await q;
-    if (!error) {
-      setUsers(data || []);
-      setTotal(count || 0);
-    } else {
+    } catch (error) {
       console.error(error);
-      toast.error("Kullanıcılar yüklenemedi: " + error.message);
+      toast.error("Kullanıcılar yüklenemedi: " + errText(error));
     }
     setLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,44 +150,62 @@ export default function AdminPanel() {
     load();
   }, [load]);
 
-  // Realtime: görünen satır güncellenirse yerinde tazele + flash + canlı bildirim.
+  // Realtime: kasada okutma / ücretsiz kahve kullanımı loyalty_accounts'u günceller.
+  // Görünen satır yerinde tazelenir + flash + canlı bildirim.
   useEffect(() => {
     channelRef.current = supabase
-      .channel("admin-profiles")
+      .channel("admin-loyalty")
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "profiles" },
-        (payload) => {
-          const u = payload.new;
-          const old = payload.old || {};
-          if (!u) return;
-          // Kasa dışı hareket (ör. uygulamadan ücretsiz kahve hediyesi)
-          // updated_at'i değiştirmez (bkz. supabase/free_coffee_gift.sql) →
-          // satır tazelenir ama okutma bildirimi/flash gösterilmez.
-          const isKasa = !old.updated_at || u.updated_at !== old.updated_at;
-          const wasEarn =
-            isKasa && (u.total_coffees || 0) > (old.total_coffees || 0);
-          const wasRedeem =
-            isKasa && (u.free_coffees_used || 0) > (old.free_coffees_used || 0);
+        { event: "UPDATE", schema: "public", table: "loyalty_accounts" },
+        async (payload) => {
+          const a = payload.new;
+          if (!a?.user_id) return;
+          const prev = seenRef.current.get(a.user_id) || null;
+          seenRef.current.set(a.user_id, {
+            stamps: a.stamps,
+            rewards: a.rewards,
+            total_coffee: a.total_coffee,
+            rewards_redeemed: a.rewards_redeemed,
+          });
+          // Önceki değer bilinmiyorsa (görünmeyen müşteri) son alışverişin
+          // tazeliğine bakılır: kasada okutma last_purchase_at'i şimdiye çeker.
+          const wasEarn = prev
+            ? (a.total_coffee || 0) > (prev.total_coffee || 0)
+            : !!a.last_purchase_at && Date.now() - new Date(a.last_purchase_at).getTime() < 60000;
+          const wasRedeem = prev
+            ? (a.rewards_redeemed || 0) > (prev.rewards_redeemed || 0)
+            : false;
+          const cardFilled = wasEarn && (prev ? (a.rewards || 0) > (prev.rewards || 0) : a.stamps === 0);
 
-          setUsers((prev) => {
-            const idx = prev.findIndex((x) => x.id === u.id);
-            if (idx === -1) return prev;
-            const copy = [...prev];
-            copy[idx] = { ...copy[idx], ...u };
+          setUsers((list) => {
+            const idx = list.findIndex((x) => x.id === a.user_id);
+            if (idx === -1) return list;
+            const copy = [...list];
+            copy[idx] = {
+              ...copy[idx],
+              stamps: a.stamps,
+              rewards: a.rewards,
+              total_coffee: a.total_coffee,
+              rewards_redeemed: a.rewards_redeemed,
+              last_purchase_at: a.last_purchase_at,
+            };
             return copy;
           });
 
           if (wasEarn || wasRedeem) {
-            const free = freeOf(u);
-            const detail =
-              u.current_stamps === 0 && wasEarn
-                ? `Kart doldu! ${free} ücretsiz kahve hakkı`
-                : `${u.current_stamps || 0}/${stampGoalRef.current} damga • toplam ${
-                    u.total_coffees || 0
-                  }`;
-            setLive({ name: `${shortName(u)} ☕`, detail });
-            setFlashId(u.id);
+            let name = null;
+            const row = usersRef.current.find((x) => x.id === a.user_id);
+            if (row) name = shortName(row);
+            else {
+              const { data } = await supabase.rpc("panel_profile_names", { p_ids: [a.user_id] });
+              name = (Array.isArray(data) && data[0]?.name) || "Müşteri";
+            }
+            const detail = cardFilled
+              ? `Kart doldu! ${a.rewards || 0} ücretsiz kahve hakkı`
+              : `${a.stamps || 0}/${stampGoalRef.current} yaprak • toplam ${a.total_coffee || 0}`;
+            setLive({ name: `${name} ☕`, detail });
+            setFlashId(a.user_id);
             if (liveTimer.current) clearTimeout(liveTimer.current);
             liveTimer.current = setTimeout(() => setLive(null), 6000);
             // Yeni okutma geldi → bugünün şeridini tazele.
@@ -209,23 +227,20 @@ export default function AdminPanel() {
   const rangeEnd = Math.min(total, (page + 1) * PAGE_SIZE);
   const hasActiveFilters = onlyFree || debouncedQuery;
 
-  // Test hesabı her zaman en sonda (sunucu sıralamasına ek client-side güvence).
-  const displayUsers = [...users].sort(
-    (a, b) => (a.admin_sort_priority || 0) - (b.admin_sort_priority || 0)
-  );
+  const displayUsers = users;
 
   function toggleSort(col) {
     if (!COLUMNS.find((c) => c.key === col)?.sortable) return;
     if (sortCol === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else {
       setSortCol(col);
-      setSortDir(col === "name" ? "asc" : "desc");
+      setSortDir(COLUMNS.find((c) => c.key === col)?.nativeDir || "desc");
     }
   }
 
   function resetFilters() {
     setQuery("");
-    setSortCol("updated_at");
+    setSortCol("last_purchase_at");
     setSortDir("desc");
     setOnlyFree(false);
   }
@@ -236,7 +251,7 @@ export default function AdminPanel() {
         <div>
           <h1>Kahve Dostları</h1>
           <p className="page-sub">
-            Toplam <b>{total}</b> müdavim. Damga ve kahve hareketleri canlı yansır.
+            Toplam <b>{total}</b> müdavim. Yaprak ve kahve hareketleri canlı yansır.
           </p>
         </div>
       </div>
@@ -254,16 +269,16 @@ export default function AdminPanel() {
       {today && (
         <div className="today-strip">
           <span className="today-item">
-            ▦ <b>{today.scans ?? 0}</b> okutma
+            🍃 <b>{today.stamps ?? 0}</b> yaprak
           </span>
           <span className="today-item">
-            🎁 <b>{today.free_given ?? 0}</b> ücretsiz
+            🎁 <b>{today.rewards_redeemed ?? 0}</b> ücretsiz
           </span>
           <span className="today-item">
-            🎉 <b>{today.cards_completed ?? 0}</b> dolan kart
+            🎉 <b>{today.rewards_earned ?? 0}</b> dolan kart
           </span>
           <span className="today-item">
-            ☕ <b>{today.unique_users ?? 0}</b> müdavim
+            ☕ <b>{today.buyers ?? 0}</b> müdavim
           </span>
           <span className="today-label">bugün</span>
         </div>
@@ -273,7 +288,7 @@ export default function AdminPanel() {
       <div className="filter-bar">
         <input
           className="search"
-          placeholder="🔍 Ad, e-posta veya telefon ara…"
+          placeholder="🔍 Ad, e-posta, telefon veya üye no ara…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -360,20 +375,20 @@ export default function AdminPanel() {
                         <div className="dt-name">{displayName(u)}</div>
                         <div className="dt-sub">{meta}</div>
                       </td>
-                      <td data-label="Damga">
+                      <td data-label="Yaprak">
                         <div className="stamps">
                           {Array.from({ length: STAMP_GOAL }).map((_, i) => (
                             <span
                               key={i}
                               className={
-                                "dot" + (i < (u.current_stamps || 0) ? " on" : "")
+                                "dot" + (i < (u.stamps || 0) ? " on" : "")
                               }
                             />
                           ))}
                         </div>
                       </td>
                       <td className="dt-num" data-label="Toplam">
-                        {u.total_coffees || 0}
+                        {u.total_coffee || 0}
                       </td>
                       <td data-label="Ücretsiz">
                         {free > 0 ? (
@@ -383,8 +398,8 @@ export default function AdminPanel() {
                         )}
                       </td>
                       <td className="dt-sub" data-label="Son aktivite">
-                        {u.updated_at
-                          ? new Date(u.updated_at).toLocaleString("tr-TR", {
+                        {u.last_purchase_at
+                          ? new Date(u.last_purchase_at).toLocaleString("tr-TR", {
                               day: "2-digit",
                               month: "short",
                               hour: "2-digit",

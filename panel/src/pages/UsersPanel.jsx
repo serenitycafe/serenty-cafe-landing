@@ -1,79 +1,67 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { supabase } from "../lib/supabase";
+import { rpc, invokeFn, errText } from "../lib/api";
+import { can, isAdmin, usePanelAccess } from "../lib/panelAccess";
+import { downloadCsv, fmt, fmtDate, fmtDateTime, fmtRel } from "../lib/format";
+import { eventKind, FEEDBACK_STATUS } from "../lib/constants";
 import { useStampGoal } from "../lib/useStampGoal";
 import { useToast } from "../components/Toast.jsx";
+import { fetchCustomers } from "./AdminPanel.jsx";
+import "../styles/UsersPanel.css";
 
 const PAGE_SIZE = 12;
 
-// Hızlı bedava kahve tanımlama miktarları.
-const QUICK_AMOUNTS = [5, 10, 20, 50, 100];
+// Hızlı bedava kahve tanımlama miktarları. admin_adjust_loyalty tek seferde
+// en çok ±20 ücretsiz kahve / ±100 yaprak kabul eder.
+const QUICK_AMOUNTS = [1, 2, 3, 5, 10];
+const MAX_REWARD_DELTA = 20;
+const MAX_STAMP_DELTA = 100;
 
-// Seviye anahtarına göre emoji (bilinen 4 fabrika anahtarı).
-// ⚠️ ANAHTARLAR ARTIK SABİT DEĞİL: seviyeler panelden (Seviye & İndirim)
-// keyfi anahtarlarla eklenebiliyor ve öğrenci onayı forced_tier'a panelde
-// "öğrenci" işaretli seviyenin anahtarını yazıyor. Bilinmeyen anahtar için
-// emoji seviyenin ikonundan (TIER_ICON_EMOJI) ya da öğrenci işaretinden gelir.
-const TIER_EMOJI = {
-  "": "⚙️",
-  bronz: "🥉",
-  gumus: "🥈",
-  gold: "🥇",
-  platin: "💎",
-};
-// LevelDiscountsPanel'deki ikon seçenekleriyle aynı eşleme.
+// Seviye ikonları (tiers.icon — Seviyeler sayfasındaki ikon anahtarları).
 const TIER_ICON_EMOJI = {
-  cafe: "☕",
-  ribbon: "🎗️",
+  sprout: "🌱",
+  leaf: "🍃",
+  leaves: "🌿",
+  tree: "🌳",
+  "pine-tree": "🌲",
+  flower: "🌸",
+  coffee: "☕",
   star: "⭐",
-  diamond: "💎",
+  crown: "👑",
+  gem: "💎",
+  award: "🏅",
   trophy: "🏆",
   sparkles: "✨",
-  flame: "🔥",
-  medal: "🏅",
 };
-const tierEmoji = (t) =>
-  TIER_EMOJI[t.key] || (t.student ? "🎓" : TIER_ICON_EMOJI[t.icon]) || "🏷️";
+const tierEmoji = (t) => TIER_ICON_EMOJI[t?.icon] || "🏷️";
 
-// Seviye adları DB'den okunamazsa kullanılacak yedek liste.
-//
-// ⚠️ BU ARTIK GÖRÜNEN ADIN KAYNAĞI DEĞİL — YALNIZCA FALLBACK.
-// Önce bu liste sabit olarak kullanılıyordu ve panel seviyeleri her zaman
-// "Bronz / Gümüş / Gold / Platin" diye gösteriyordu. Oysa seviye adları
-// app_settings.loyalty_tiers'ten geliyor ve panelin Seviye & İndirim
-// bölümünden yeniden adlandırılabiliyor. Adlar değiştirildiğinde (ör.
-// platin → "Diamond") mobil uygulama yeni adı gösteriyor, bu panel ise
-// eski sabit adı göstermeye devam ediyordu — aynı kullanıcı iki yerde
-// farklı seviye adıyla görünüyordu.
-// Adlar app_settings.loyalty_tiers'teki GÜNCEL adlarla aynı tutulur; mobil
-// tarafın fallback'i (config/loyaltyTiers.js DEFAULT_TIERS) de aynı olmalı.
-const DEFAULT_TIER_NAMES = {
-  bronz: "Classic",
-  gumus: "Silver",
-  gold: "Gold",
-  platin: "Diamond",
-};
-
-// DB okunamazsa kullanılacak seviye listesi (düşükten yükseğe).
-const DEFAULT_TIERS = Object.entries(DEFAULT_TIER_NAMES).map(([key, name]) => ({ key, name }));
+// Segment filtresi (admin_customers p_filter). Koordinat'ın "Rol" filtresinin
+// yerini alır — Serenity'de müşteri rolleri yok. RPC tek filtre aldığı için
+// segment / durum / ücretsiz hakkı filtreleri birbirini dışlar.
+const SEGMENTS = [
+  { key: "all", label: "Tüm müşteriler" },
+  { key: "active", label: "Son 30 günde gelen" },
+  { key: "inactive_14", label: "14+ gündür gelmeyen" },
+  { key: "new_7", label: "Son 7 günde katılan" },
+  { key: "birthday", label: "Bu ay doğum günü" },
+  { key: "marketing", label: "Pazarlama izni veren" },
+  { key: "staff", label: "Panel kullanıcıları" },
+];
 
 // Sıralanabilir tablo kolonları.
 //
-// `sortField`: kolonun DB'de karşılık geldiği alan. Kolon adı ile DB alanı
-// aynı değilse (ör. "free" → free_coffees_available) burada belirtilir.
-// Sıralama SUNUCUDA yapılıyor (Supabase .order) çünkü tablo sayfalanmış —
-// istemcide sıralamak yalnızca görünen 25 kaydı sıralar, yanlış sonuç verir.
+// Sıralama SUNUCUDA (admin_customers p_sort) yapılıyor çünkü tablo sayfalanmış.
+// `sort`: RPC anahtarı, `nativeDir`: RPC'nin o anahtardaki yönü (ters yön
+// fetchCustomers'ta sondan okunarak elde edilir). Seviye toplam kahveden
+// hesaplandığı için kahve sayısıyla sıralanır. Üye no, ücretsiz kahve ve durum
+// için RPC'de sıralama yok.
 const COLUMNS = [
-  // Kahve ID (KCF111111…, supabase/free_coffee_gift.sql). Hepsi aynı uzunlukta
-  // → metin sıralaması numara sırasıyla aynı.
-  { key: "member_code", label: "ID", sortable: true },
-  { key: "name", label: "Müşteri", sortable: true },
-  { key: "custom_role", label: "Rol", sortable: true },
-  { key: "total_coffees", label: "Toplam", sortable: true },
-  // "Ücretsiz" hücresi earned-used farkını gösteriyor. Bu fark DB'de
-  // free_coffees_available generated column'u olarak duruyor ve indeksli
-  // (bkz. supabase/migrations_admin_panel.sql) — aynı formül, sıralanabilir.
-  { key: "free", label: "Ücretsiz", sortable: true, sortField: "free_coffees_available" },
-  { key: "status", label: "Durum", sortable: true, sortField: "is_active" },
+  { key: "member_code", label: "Üye No", sortable: false },
+  { key: "name", label: "Müşteri", sortable: true, sort: "name", nativeDir: "asc" },
+  { key: "tier", label: "Seviye", sortable: true, sort: "coffee", nativeDir: "desc" },
+  { key: "total_coffee", label: "Toplam", sortable: true, sort: "coffee", nativeDir: "desc" },
+  { key: "free", label: "Ücretsiz", sortable: false },
+  { key: "status", label: "Durum", sortable: false },
   { key: "actions", label: "İşlemler", sortable: false },
 ];
 
@@ -82,84 +70,54 @@ function displayName(u) {
   return n || u.email || "İsimsiz";
 }
 function freeOf(u) {
-  return Math.max(0, (u.free_coffees_earned || 0) - (u.free_coffees_used || 0));
+  return Math.max(0, u.rewards || 0);
 }
 
 export default function UsersPanel() {
-  // Damga eşiği panel ayarından (5 | 10) — sabit değil, bkz. useStampGoal.
+  // Yaprak hedefi panel ayarından (loyalty.stamp_goal) — bkz. useStampGoal.
   const STAMP_GOAL = useStampGoal();
+  const access = usePanelAccess();
+  const canEdit = can(access, "customers", true);
+  const admin = isAdmin(access);
   const [users, setUsers] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  // roller
-  const [roles, setRoles] = useState([]);
-
   // filtre/arama durumu
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [sortCol, setSortCol] = useState("updated_at");
+  const [sortCol, setSortCol] = useState("created_at"); // varsayılan: en yeni kayıt
   const [sortDir, setSortDir] = useState("desc");
-  const [roleFilter, setRoleFilter] = useState(""); // "" = tümü, "__none" = rolsüz
+  const [segment, setSegment] = useState("all");
   const [onlyFree, setOnlyFree] = useState(false);
-  const [statusFilter, setStatusFilter] = useState("all"); // all | active | passive
+  const [statusFilter, setStatusFilter] = useState("all"); // all | passive
   const [page, setPage] = useState(0);
 
-  // aksiyon modalı: { user, mode: 'free' | 'role' }
+  // aksiyon modalı: { user, mode: 'free' | 'coupon' } · detay çekmecesi: kullanıcı id
   const [modal, setModal] = useState(null);
+  const [detailId, setDetailId] = useState(null);
   const [flashId, setFlashId] = useState(null);
   const channelRef = useRef(null);
   const toast = useToast();
 
-  // SEVİYELER — app_settings.loyalty_tiers'ten (panelden yönetiliyor:
-  // anahtar, ad, ikon, öğrenci işareti). Mobil uygulama da aynı kaynağı okuyor.
-  // ⚠️ Liste sabit 4 anahtarla kurulduğunda öğrenci seviyesi (ya da panelden
-  // eklenen her yeni seviye) burada yoktu: forced_tier dolu olduğu hâlde Rol
-  // kolonundaki rozet BOŞ çiziliyordu.
-  const [tiers, setTiers] = useState(DEFAULT_TIERS);
-
-  // Seçenek listesi. Aşağıdaki tüm gösterimler (tablo rozeti, rol editörü,
-  // modallar) bunu kullanıyor.
-  const tierOptions = useMemo(
-    () => [
-      { key: "", label: "Otomatik (kahveye göre)", emoji: TIER_EMOJI[""] },
-      ...tiers.map((t) => ({
-        key: t.key,
-        label: t.name || DEFAULT_TIER_NAMES[t.key] || t.key,
-        emoji: tierEmoji(t),
-        discount: Number(t.discount) || 0,
-        student: !!t.student,
-      })),
-    ],
-    [tiers]
-  );
-
-  // Seviye adlarını yükle. Hata olursa sessizce varsayılanlarda kalır —
-  // panelin geri kalanı bu yüzden çalışmamazlık etmemeli.
+  // SEVİYELER — tiers tablosundan (Seviyeler & Rozetler sayfasından yönetiliyor).
+  // admin_customers her satıra `tier` (seviye id) ekliyor; ad/ikon buradan.
+  const [tiers, setTiers] = useState([]);
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const { data, error } = await supabase
-        .from("app_settings")
-        .select("value")
-        .eq("section", "loyalty_tiers")
-        .maybeSingle();
-      if (cancelled || error || !Array.isArray(data?.value)) return;
-      const list = data.value
-        .filter((t) => t?.key)
-        .map((t) => ({
-          key: t.key,
-          name: t.name,
-          icon: t.icon,
-          student: !!t.student,
-          discount: t.discount,
-        }));
-      if (list.length) setTiers(list);
+        .from("tiers")
+        .select("id, name, min_coffee, icon, is_active")
+        .order("min_coffee", { ascending: true });
+      if (cancelled || error || !Array.isArray(data)) return;
+      setTiers(data);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+  const tierOf = (id) => tiers.find((t) => t.id === id) || null;
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query.trim()), 300);
@@ -168,106 +126,58 @@ export default function UsersPanel() {
 
   useEffect(() => {
     setPage(0);
-  }, [debouncedQuery, sortCol, sortDir, roleFilter, onlyFree, statusFilter]);
+  }, [debouncedQuery, sortCol, sortDir, segment, onlyFree, statusFilter]);
 
-  // Rolleri yükle.
-  const loadRoles = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("custom_roles")
-      .select("name, default_free_coffees, color, tier")
-      .order("name", { ascending: true });
-    if (!error) {
-      setRoles(data || []);
-    } else {
-      console.error(error);
-      toast.error("Roller yüklenemedi: " + error.message);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const filter = onlyFree ? "reward" : statusFilter === "passive" ? "disabled" : segment;
 
   const load = useCallback(async () => {
     setLoading(true);
-    let q = supabase
-      .from("profiles")
-      .select(
-        "id, member_code, first_name, last_name, email, phone, custom_role, forced_tier, is_active, current_stamps, total_coffees, free_coffees_earned, free_coffees_used, updated_at, created_at, admin_sort_priority",
-        { count: "exact" }
-      );
-
-    if (debouncedQuery) {
-      const safe = debouncedQuery.replace(/[%,()]/g, " ").trim();
-      if (safe) {
-        const like = `%${safe}%`;
-        q = q.or(
-          `first_name.ilike.${like},last_name.ilike.${like},email.ilike.${like},phone.ilike.${like},member_code.ilike.${like}`
-        );
-      }
-    }
-
-    if (roleFilter === "__none") q = q.is("custom_role", null);
-    else if (roleFilter) q = q.eq("custom_role", roleFilter);
-
-    if (onlyFree) q = q.gt("free_coffees_available", 0);
-    if (statusFilter === "active") q = q.eq("is_active", true);
-    else if (statusFilter === "passive") q = q.eq("is_active", false);
-
-    // BİRİNCİL sıralama: test hesabı (admin_sort_priority=1) her zaman en sonda.
-    q = q.order("admin_sort_priority", { ascending: true });
-
-    const asc = sortDir === "asc";
-    if (sortCol === "name") {
-      q = q
-        .order("first_name", { ascending: asc, nullsFirst: false })
-        .order("last_name", { ascending: asc, nullsFirst: false });
-    } else {
-      // Kolon adı DB alanından farklıysa COLUMNS'taki sortField kullanılır
-      // (ör. "free" → free_coffees_available). Eşleme yoksa kolon adı
-      // doğrudan alan adıdır.
-      const field =
-        COLUMNS.find((c) => c.key === sortCol)?.sortField || sortCol;
-      // nullsFirst: false — rolsüz kullanıcılar (custom_role = null) artan
-      // sıralamada başa yığılmasın; boş değerler daima sonda.
-      q = q.order(field, { ascending: asc, nullsFirst: false });
-    }
-
-    const start = page * PAGE_SIZE;
-    q = q.range(start, start + PAGE_SIZE - 1);
-
-    const { data, error, count } = await q;
-    if (!error) {
-      setUsers(data || []);
-      setTotal(count || 0);
-    } else {
+    const col = COLUMNS.find((c) => c.key === sortCol);
+    try {
+      const { rows, total: t } = await fetchCustomers({
+        search: debouncedQuery,
+        filter,
+        sort: col?.sort || "recent",
+        reverse: !!col?.sort && sortDir !== col.nativeDir,
+        page,
+        pageSize: PAGE_SIZE,
+      });
+      setUsers(rows);
+      setTotal(t);
+    } catch (error) {
       console.error(error);
-      toast.error("Kullanıcılar yüklenemedi: " + error.message);
+      toast.error("Kullanıcılar yüklenemedi: " + errText(error));
     }
     setLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedQuery, sortCol, sortDir, roleFilter, onlyFree, statusFilter, page]);
-
-  useEffect(() => {
-    loadRoles();
-  }, [loadRoles]);
+  }, [debouncedQuery, sortCol, sortDir, filter, page]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  // Realtime: görünen satır güncellenirse yerinde tazele.
+  // Realtime: görünen satırın sadakat hesabı güncellenirse yerinde tazele.
   useEffect(() => {
     channelRef.current = supabase
-      .channel("users-profiles")
+      .channel("users-loyalty")
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "profiles" },
+        { event: "UPDATE", schema: "public", table: "loyalty_accounts" },
         (payload) => {
-          const u = payload.new;
-          if (!u) return;
+          const a = payload.new;
+          if (!a?.user_id) return;
           setUsers((prev) => {
-            const idx = prev.findIndex((x) => x.id === u.id);
+            const idx = prev.findIndex((x) => x.id === a.user_id);
             if (idx === -1) return prev;
             const copy = [...prev];
-            copy[idx] = { ...copy[idx], ...u };
+            copy[idx] = {
+              ...copy[idx],
+              stamps: a.stamps,
+              rewards: a.rewards,
+              total_coffee: a.total_coffee,
+              rewards_redeemed: a.rewards_redeemed,
+              last_purchase_at: a.last_purchase_at,
+            };
             return copy;
           });
         }
@@ -282,30 +192,48 @@ export default function UsersPanel() {
   const rangeStart = total === 0 ? 0 : page * PAGE_SIZE + 1;
   const rangeEnd = Math.min(total, (page + 1) * PAGE_SIZE);
   const hasActiveFilters =
-    onlyFree || roleFilter || debouncedQuery || statusFilter !== "all";
-
-  // Test hesabı her zaman en sonda. Sunucu sıralaması (admin_sort_priority)
-  // ana çözüm; bu client-side sıralama ek güvence — cache/eski bundle veya
-  // beklenmedik order durumunda bile test hesabı listenin en altına iner.
-  // Stable sort: yalnızca öncelik farkı olanları taşır, diğer sıra korunur.
-  const displayUsers = [...users].sort(
-    (a, b) => (a.admin_sort_priority || 0) - (b.admin_sort_priority || 0)
-  );
+    onlyFree || segment !== "all" || debouncedQuery || statusFilter !== "all";
 
   function toggleSort(col) {
-    if (!COLUMNS.find((c) => c.key === col)?.sortable) return;
+    const c = COLUMNS.find((x) => x.key === col);
+    if (!c?.sortable) return;
     if (sortCol === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else {
       setSortCol(col);
-      setSortDir(col === "name" ? "asc" : "desc");
+      setSortDir(c.nativeDir || "desc");
     }
+  }
+
+  // admin_customers tek filtre alır → filtreler birbirini dışlar.
+  function pickSegment(v) {
+    setSegment(v);
+    if (v !== "all") {
+      setOnlyFree(false);
+      setStatusFilter("all");
+    }
+  }
+  function pickStatus(v) {
+    setStatusFilter(v);
+    if (v !== "all") {
+      setOnlyFree(false);
+      setSegment("all");
+    }
+  }
+  function toggleFree() {
+    setOnlyFree((v) => {
+      if (!v) {
+        setSegment("all");
+        setStatusFilter("all");
+      }
+      return !v;
+    });
   }
 
   function resetFilters() {
     setQuery("");
-    setSortCol("updated_at");
+    setSortCol("created_at");
     setSortDir("desc");
-    setRoleFilter("");
+    setSegment("all");
     setOnlyFree(false);
     setStatusFilter("all");
   }
@@ -315,76 +243,97 @@ export default function UsersPanel() {
     setTimeout(() => setFlashId(null), 1500);
   }
 
-  // Bedava kahveyi tam değere ayarla (modal hedef bakiyeyi buraya geçirir).
-  async function setFree(userId, target) {
-    const { data, error } = await supabase.rpc("admin_set_free_coffees", {
-      p_user_id: userId,
-      p_target: target,
-    });
-    if (error || !data?.success) {
-      toast.error("Ayarlanamadı: " + (error?.message || data?.message || "hata"));
+  // Yaprak / ücretsiz kahve düzeltmesi (fark olarak). Hareket geçmişine ve
+  // denetim kaydına yazılır; pozitif kahvede müşteriye bildirim gider.
+  async function adjust(userId, stamps, rewards, note) {
+    try {
+      await rpc("admin_adjust_loyalty", {
+        p_user: userId,
+        p_stamps: stamps,
+        p_rewards: rewards,
+        p_note: note,
+      });
+    } catch (e) {
+      toast.error("Ayarlanamadı: " + errText(e));
       return false;
     }
-    toast.success(data.message || "Ayarlandı");
+    toast.success("Hesap güncellendi");
     flash(userId);
     load();
     return true;
   }
 
-  // Rol ata / kaldır (+ opsiyonel sabit seviye).
-  // forcedTier: "" = otomatik seviye | "bronz|gumus|gold|platin" = sabit seviye.
-  async function setUserRole(userId, roleName, applyDefault, forcedTier) {
-    const { data, error } = await supabase.rpc("admin_set_user_role", {
-      p_user_id: userId,
-      p_role: roleName || null,
-      p_apply_default_free: applyDefault,
-      p_forced_tier: forcedTier, // "" → otomatik; RPC bunu null'a çevirir
-    });
-    if (error || !data?.success) {
-      toast.error("Rol atanamadı: " + (error?.message || data?.message || "hata"));
+  // Elle kupon tanımla (çark diliminden).
+  async function giveCoupon(userId, prize, days, note) {
+    try {
+      await rpc("admin_give_coupon", {
+        p_user: userId,
+        p_prize: prize,
+        p_days: days,
+        p_note: note || null,
+      });
+    } catch (e) {
+      toast.error("Kupon tanımlanamadı: " + errText(e));
       return false;
     }
-    let msg = data.message;
-    if (data.granted_free > 0) msg += ` (+${data.granted_free} bedava kahve)`;
-    toast.success(msg);
+    toast.success("Kupon tanımlandı; müşteriye bildirim gitti");
     flash(userId);
-    load();
     return true;
   }
 
   // Pasifleştir / aktifleştir.
   async function toggleActive(u) {
     const next = !(u.is_active !== false);
-    const { data, error } = await supabase.rpc("admin_set_user_active", {
-      p_user_id: u.id,
-      p_active: next,
-    });
-    if (error || !data?.success) {
-      toast.error("İşlem başarısız: " + (error?.message || data?.message || "hata"));
-      return;
+    try {
+      await rpc("admin_set_user_active", {
+        p_user: u.id,
+        p_active: next,
+        p_reason: null,
+      });
+    } catch (e) {
+      toast.error("İşlem başarısız: " + errText(e));
+      return false;
     }
-    toast.success(data.message);
+    toast.success(next ? "Hesap aktifleştirildi" : "Hesap pasifleştirildi");
     flash(u.id);
     load();
+    return true;
   }
 
-  // Kalıcı sil.
+  // Kalıcı sil (yalnız yönetici — panel-users edge function).
   async function deleteUser(u) {
     if (
       !window.confirm(
-        `"${displayName(u)}" kalıcı olarak silinsin mi?\nBu işlem GERİ ALINAMAZ; tüm kahve geçmişi de silinir.`
+        `"${displayName(u)}" kalıcı olarak silinsin mi?\nBu işlem GERİ ALINAMAZ; yaprakları, ücretsiz kahveleri, kuponları ve mesajları da silinir.`
       )
     )
-      return;
-    const { data, error } = await supabase.rpc("admin_delete_user", {
-      p_user_id: u.id,
-    });
-    if (error || !data?.success) {
-      toast.error("Silinemedi: " + (error?.message || data?.message || "hata"));
-      return;
+      return false;
+    try {
+      await invokeFn("panel-users", { action: "delete_user", user_id: u.id });
+    } catch (e) {
+      toast.error("Silinemedi: " + errText(e));
+      return false;
     }
-    toast.success(data.message || "Kullanıcı silindi");
+    toast.success("Kullanıcı silindi");
     load();
+    return true;
+  }
+
+  function exportCsv() {
+    downloadCsv(`serenity-kullanicilar-${new Date().toISOString().slice(0, 10)}.csv`, users, [
+      { label: "Üye no", key: "member_code" },
+      { label: "Ad", value: (r) => displayName(r) },
+      { label: "E-posta", key: "email" },
+      { label: "Telefon", key: "phone" },
+      { label: "Seviye", value: (r) => tierOf(r.tier)?.name || r.tier || "" },
+      { label: "Yaprak", key: "stamps" },
+      { label: "Ücretsiz kahve", key: "rewards" },
+      { label: "Toplam kahve", key: "total_coffee" },
+      { label: "Son alışveriş", value: (r) => (r.last_purchase_at ? fmtDateTime(r.last_purchase_at) : "") },
+      { label: "Katılım", value: (r) => (r.created_at ? fmtDate(r.created_at) : "") },
+      { label: "Pazarlama izni", value: (r) => (r.marketing_consent_at ? "evet" : "hayır") },
+      { label: "Aktif", value: (r) => (r.is_active !== false ? "evet" : "hayır") },
+    ]);
   }
 
   return (
@@ -393,40 +342,34 @@ export default function UsersPanel() {
         <div>
           <h1>Kullanıcılar</h1>
           <p className="page-sub">
-            Toplam <b>{total}</b> kayıtlı müşteri. Rol ata, bedava kahve tanımla,
-            hesabı pasifleştir veya sil.
+            Toplam <b>{total}</b> kayıtlı müşteri. Bedava kahve ve yaprak düzelt,
+            kupon tanımla, hesabı pasifleştir{admin ? " veya sil" : ""}. Ada
+            tıklayınca hesap ayrıntıları açılır.
           </p>
         </div>
+        <button className="btn-secondary" onClick={exportCsv} disabled={!users.length}>
+          ⬇ CSV indir
+        </button>
       </div>
-
-      {/* ============ ROLLER ============ */}
-      <RolesManager
-        roles={roles}
-        tierOptions={tierOptions}
-        onChanged={loadRoles}
-        toast={toast}
-      />
 
       {/* Filtre çubuğu */}
       <div className="filter-bar">
         <input
           className="search"
-          placeholder="🔍 Ad, e-posta veya telefon ara…"
+          placeholder="🔍 Ad, e-posta, telefon veya üye no ara…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
 
         <select
           className="filter-select"
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value)}
-          title="Rol filtresi"
+          value={segment}
+          onChange={(e) => pickSegment(e.target.value)}
+          title="Müşteri segmenti"
         >
-          <option value="">Tüm roller</option>
-          <option value="__none">Rolsüz</option>
-          {roles.map((r) => (
-            <option key={r.name} value={r.name}>
-              {r.name}
+          {SEGMENTS.map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.label}
             </option>
           ))}
         </select>
@@ -434,17 +377,16 @@ export default function UsersPanel() {
         <select
           className="filter-select"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => pickStatus(e.target.value)}
           title="Durum filtresi"
         >
           <option value="all">Tüm durumlar</option>
-          <option value="active">Aktif</option>
           <option value="passive">Pasif</option>
         </select>
 
         <button
           className={"chip" + (onlyFree ? " on" : "")}
-          onClick={() => setOnlyFree((v) => !v)}
+          onClick={toggleFree}
           title="Sadece ücretsiz kahve hakkı olanlar"
         >
           🎁 Ücretsiz hakkı
@@ -511,12 +453,13 @@ export default function UsersPanel() {
                   </td>
                 </tr>
               ) : (
-                displayUsers.map((u) => {
+                users.map((u) => {
                   const free = freeOf(u);
                   const meta =
                     [u.email, u.phone].filter(Boolean).join("  •  ") || "—";
-                  const roleDef = roles.find((r) => r.name === u.custom_role);
+                  const tier = tierOf(u.tier);
                   const active = u.is_active !== false;
+                  const staff = u.role && u.role !== "customer";
                   return (
                     <tr
                       key={u.id}
@@ -529,12 +472,19 @@ export default function UsersPanel() {
                           her hücrenin başına kolon adı yazılır (bkz.
                           styles.css "TABLO → KART"). İlk hücre kart
                           başlığıdır, etiket almaz. */}
-                      <td className="dt-id" data-label="ID">
+                      <td className="dt-id" data-label="Üye No">
                         {u.member_code || "—"}
                       </td>
                       <td className="dt-primary">
                         <div className="dt-name">
-                          {displayName(u)}
+                          <button
+                            type="button"
+                            className="us-name-btn"
+                            onClick={() => setDetailId(u.id)}
+                            title="Hesap ayrıntıları, hareket geçmişi, kuponlar"
+                          >
+                            {displayName(u)}
+                          </button>
                           {/* Telefon (kart) düzeninde ID kolonu gizli → başlıkta */}
                           {u.member_code && <span className="dt-id-inline">{u.member_code}</span>}
                         </div>
@@ -542,29 +492,19 @@ export default function UsersPanel() {
                             tamamı üzerine gelince (title) görünür. */}
                         <div className="dt-sub dt-ellipsis" title={meta}>{meta}</div>
                       </td>
-                      <td data-label="Rol">
-                        {u.custom_role ? (
-                          <span
-                            className="role-badge"
-                            style={{ background: roleDef?.color || "#B87333" }}
-                          >
-                            {u.custom_role}
+                      <td data-label="Seviye">
+                        {u.tier ? (
+                          <span className="tier-badge us-tier-badge" title={tier ? `${tier.min_coffee}+ kahve` : u.tier}>
+                            {tierEmoji(tier)} {tier?.name || u.tier}
                           </span>
-                        ) : !u.forced_tier ? (
+                        ) : (
                           <span className="dt-sub">—</span>
-                        ) : null}
-                        {/* Sabit seviye atanmışsa küçük rozet (rolden bağımsız) */}
-                        {u.forced_tier && (
-                          <span className="tier-badge" title="Atanmış sabit seviye">
-                            {tierOptions.find((t) => t.key === u.forced_tier)?.emoji || "🏷️"}{" "}
-                            {tierOptions.find((t) => t.key === u.forced_tier)?.label || u.forced_tier}
-                          </span>
                         )}
                       </td>
                       <td className="dt-num" data-label="Toplam">
-                        {u.total_coffees || 0}
+                        {u.total_coffee || 0}
                         <div className="dt-sub">
-                          {u.current_stamps || 0}/{STAMP_GOAL} damga
+                          {u.stamps || 0}/{STAMP_GOAL} yaprak
                         </div>
                       </td>
                       <td data-label="Ücretsiz">
@@ -578,27 +518,35 @@ export default function UsersPanel() {
                         <span className={"pill " + (active ? "active" : "passive")}>
                           {active ? "Aktif" : "Pasif"}
                         </span>
+                        {staff && (
+                          <span className="pill pu-staff us-role-pill">
+                            {u.role === "admin" ? "Yönetici" : "Personel"}
+                          </span>
+                        )}
                       </td>
                       <td className="dt-actions-cell">
                         {/* Butonlar EMOJİ + ETİKETLİ — salt emoji ne iş
-                            yaptıklarını anlatmıyordu (kullanıcı geri bildirimi). */}
+                            yaptıklarını anlatmıyordu. */}
                         <div className="dt-actions">
                           <button
                             className="mini-btn"
+                            disabled={!canEdit}
                             onClick={() => setModal({ user: u, mode: "free" })}
-                            title="Bedava kahve ekle/çıkar veya toplamı ayarla"
+                            title="Bedava kahve / yaprak ekle veya çıkar"
                           >
                             ☕ Bedava
                           </button>
                           <button
                             className="mini-btn"
-                            onClick={() => setModal({ user: u, mode: "role" })}
-                            title="Rol ata veya kaldır (VIP vb.)"
+                            disabled={!canEdit || !active}
+                            onClick={() => setModal({ user: u, mode: "coupon" })}
+                            title="Müşteriye çark kuponu tanımla (ör. şikâyet telafisi)"
                           >
-                            🏷️ Rol
+                            🎟️ Kupon
                           </button>
                           <button
                             className="mini-btn"
+                            disabled={!canEdit}
                             onClick={() => toggleActive(u)}
                             title={
                               active
@@ -608,13 +556,15 @@ export default function UsersPanel() {
                           >
                             {active ? "⏸ Pasifleştir" : "▶ Aktifleştir"}
                           </button>
-                          <button
-                            className="mini-btn danger"
-                            onClick={() => deleteUser(u)}
-                            title="Kullanıcıyı KALICI olarak sil (geri alınamaz)"
-                          >
-                            🗑 Sil
-                          </button>
+                          {admin && (
+                            <button
+                              className="mini-btn danger"
+                              onClick={() => deleteUser(u)}
+                              title="Kullanıcıyı KALICI olarak sil (geri alınamaz)"
+                            >
+                              🗑 Sil
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -665,251 +615,361 @@ export default function UsersPanel() {
         </div>
       )}
 
+      {/* Hesap detayı çekmecesi */}
+      {detailId && (
+        <CustomerDrawer
+          id={detailId}
+          tierOf={tierOf}
+          canEdit={canEdit}
+          admin={admin}
+          onClose={() => setDetailId(null)}
+          onAdjust={(u) => setModal({ user: u, mode: "free" })}
+          onCoupon={(u) => setModal({ user: u, mode: "coupon" })}
+          onToggleActive={toggleActive}
+          onDelete={async (u) => {
+            if (await deleteUser(u)) setDetailId(null);
+          }}
+          reloadKey={flashId}
+        />
+      )}
+
       {/* Aksiyon modalları */}
       {modal?.mode === "free" && (
         <FreeCoffeeModal
           user={users.find((x) => x.id === modal.user.id) || modal.user}
+          stampGoal={STAMP_GOAL}
           onClose={() => setModal(null)}
-          onSet={setFree}
+          onSet={adjust}
         />
       )}
-      {modal?.mode === "role" && (
-        <RoleModal
+      {modal?.mode === "coupon" && (
+        <CouponModal
           user={modal.user}
-          roles={roles}
-          tierOptions={tierOptions}
           onClose={() => setModal(null)}
-          onSet={setUserRole}
+          onGive={giveCoupon}
         />
       )}
     </div>
   );
 }
 
-
 // =============================================================================
-// Roller yönetimi — oluştur / sil / varsayılan bedava kahve
+// Hesap detayı çekmecesi — admin_customer_detail
 // =============================================================================
-// tierOptions: seviye adları app_settings'ten geliyor (panelden yeniden
-// adlandırılabiliyor), bu yüzden sabit liste yerine prop olarak alınıyor.
-function RolesManager({ roles, tierOptions, onChanged, toast }) {
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(null); // düzenlenen rol adı (null = yeni)
-  const [name, setName] = useState("");
-  const [free, setFree] = useState(0);
-  const [color, setColor] = useState("#B87333");
-  const [tier, setTier] = useState(""); // "" = seviye yok | bronz|gumus|gold|platin
-  const [busy, setBusy] = useState(false);
+function CustomerDrawer({
+  id,
+  tierOf,
+  canEdit,
+  admin,
+  onClose,
+  onAdjust,
+  onCoupon,
+  onToggleActive,
+  onDelete,
+  reloadKey,
+}) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState(null);
+  const [tab, setTab] = useState("events");
 
-  // Yeni rol formunu aç.
-  function startNew() {
-    setEditing(null);
-    setName("");
-    setFree(0);
-    setColor("#B87333");
-    setTier("");
-    setOpen(true);
-  }
-
-  // Mevcut rolü düzenlemeye başla (ad kilitli, sayı/renk/seviye düzenlenir).
-  function startEdit(r) {
-    setEditing(r.name);
-    setName(r.name);
-    setFree(r.default_free_coffees || 0);
-    setColor(r.color || "#B87333");
-    setTier(r.tier || "");
-    setOpen(true);
-  }
-
-  function closeForm() {
-    setOpen(false);
-    setEditing(null);
-  }
-
-  async function saveRole() {
-    const n = name.trim();
-    if (!n) {
-      toast.error("Rol adı gir");
-      return;
+  const loadDetail = useCallback(async () => {
+    try {
+      setD(await rpc("admin_customer_detail", { p_user: id }));
+      setErr(null);
+    } catch (e) {
+      setErr(errText(e));
     }
-    setBusy(true);
-    // name primary key → aynı isim = güncelle, yeni isim = ekle (silmeden).
-    const { error } = await supabase.from("custom_roles").upsert(
-      {
-        name: n,
-        default_free_coffees: Number(free) || 0,
-        color,
-        tier: tier || null, // "" → null (seviyesiz rol)
-      },
-      { onConflict: "name" }
-    );
-    setBusy(false);
-    if (error) {
-      toast.error("Kaydedilemedi: " + error.message);
-      return;
-    }
-    toast.success(editing ? `Rol güncellendi: ${n}` : `Rol eklendi: ${n}`);
-    closeForm();
-    onChanged();
-  }
+  }, [id]);
 
-  async function removeRole(n) {
-    if (!window.confirm(`"${n}" rolü silinsin mi? (Kullanıcıların rolü boşalır)`))
-      return;
-    const { error } = await supabase.from("custom_roles").delete().eq("name", n);
-    if (error) {
-      toast.error("Silinemedi: " + error.message);
-      return;
-    }
-    toast.success(`Rol silindi: ${n}`);
-    if (editing === n) closeForm();
-    onChanged();
-  }
+  // İlk açılış + listedeki bir işlem (flash) sonrası tazele.
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail, reloadKey]);
+
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  const p = d?.profile;
+  const a = d?.account;
+  const tier = d?.tier ? tierOf(d.tier) : null;
+  // Modallar liste satırı biçiminde kullanıcı bekler.
+  const asRow = p
+    ? {
+        ...p,
+        stamps: a?.stamps ?? 0,
+        rewards: a?.rewards ?? 0,
+        total_coffee: a?.total_coffee ?? 0,
+      }
+    : null;
+  const title = p ? displayName(p) : "Müşteri";
+
+  const TABS = [
+    { key: "events", label: "Hareketler", n: d?.events?.length || 0 },
+    { key: "coupons", label: "Kuponlar", n: d?.coupons?.length || 0 },
+    { key: "games", label: "Oyunlar", n: d?.games?.length || 0 },
+    { key: "feedback", label: "Görüşler", n: d?.feedback?.length || 0 },
+  ];
 
   return (
-    <section className="content-section">
-      <div className="content-head">
-        <h2>Roller</h2>
-        <div className="content-actions">
-          {open ? (
-            <button className="btn-secondary" onClick={closeForm}>
-              Kapat
-            </button>
-          ) : (
-            <button className="btn-secondary" onClick={startNew}>
-              + Yeni Rol
-            </button>
-          )}
-        </div>
-      </div>
-      <p className="hint">
-        Rol atanınca role tanımlı varsayılan bedava kahve otomatik eklenir.
-        Role bir <b>seviye</b> bağlarsan (Seviye İndirimleri sayfasındaki
-        indirim uygulanır), o rolü alan kullanıcı kahve sayısından bağımsız o
-        indirimi kazanır. Mevcut rolü düzenlemek için ✎ simgesine bas.
-      </p>
-
-      {open && (
-        <div className="role-form">
-          <div className="field">
-            <label>Rol adı</label>
-            <input
-              value={name}
-              placeholder="VIP"
-              disabled={!!editing}
-              title={editing ? "Rol adı değiştirilemez" : ""}
-              onChange={(e) => setName(e.target.value)}
-            />
+    <div className="ct-drawer-root">
+      <div className="ct-scrim" onClick={onClose} aria-hidden="true" />
+      <aside className="ct-drawer us-drawer" role="dialog" aria-modal="true" aria-label={title}>
+        <header className="ct-drawer-head">
+          <div className="us-drawer-title">
+            <h3>{title}</h3>
+            {p && (
+              <span className="dt-sub">
+                Üye no {p.member_code} · {p.email || p.phone || "iletişim yok"}
+              </span>
+            )}
           </div>
-          <div className="field">
-            <label>Varsayılan bedava kahve</label>
-            <input
-              type="number"
-              min={0}
-              value={free}
-              onChange={(e) => setFree(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Seviye (indirim)</label>
-            <select
-              className="filter-select"
-              value={tier}
-              onChange={(e) => setTier(e.target.value)}
-            >
-              {tierOptions.map((t) => (
-                <option key={t.key || "none"} value={t.key}>
-                  {t.emoji} {t.key ? t.label : "Seviye yok"}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Renk</label>
-            <input
-              type="color"
-              value={color}
-              onChange={(e) => setColor(e.target.value)}
-            />
-          </div>
-          <button className="btn-primary" disabled={busy} onClick={saveRole}>
-            {busy ? "…" : editing ? "Güncelle" : "Kaydet"}
+          <button className="ct-x" onClick={onClose} aria-label="Kapat">
+            ✕
           </button>
-        </div>
-      )}
+        </header>
 
-      {roles.length === 0 ? (
-        <div className="empty">Henüz rol tanımlı değil.</div>
-      ) : (
-        <div className="role-chips">
-          {roles.map((r) => (
-            <span
-              key={r.name}
-              className={"role-chip" + (editing === r.name ? " editing" : "")}
-              style={{ borderColor: r.color || "#B87333" }}
-            >
-              <span
-                className="role-dot"
-                style={{ background: r.color || "#B87333" }}
-              />
-              {r.name}
-              {r.default_free_coffees > 0 && (
-                <span className="role-free">+{r.default_free_coffees}☕</span>
-              )}
-              {r.tier && (
-                <span className="role-tier" title="Bu role bağlı seviye">
-                  {tierOptions.find((t) => t.key === r.tier)?.emoji}{" "}
-                  {tierOptions.find((t) => t.key === r.tier)?.label}
+        <div className="ct-drawer-body">
+          {err && <div className="empty">{err}</div>}
+          {!d && !err ? (
+            <div className="empty">Yükleniyor…</div>
+          ) : p ? (
+            <>
+              <div className="us-badges">
+                {tier || d.tier ? (
+                  <span className="tier-badge us-tier-badge">
+                    {tierEmoji(tier)} {tier?.name || d.tier}
+                  </span>
+                ) : null}
+                <span className={"pill " + (p.is_active ? "active" : "passive")}>
+                  {p.is_active ? "Aktif" : `Pasif${p.deleted_note ? ` — ${p.deleted_note}` : ""}`}
                 </span>
-              )}
-              <button
-                className="role-edit"
-                title="Düzenle"
-                onClick={() => startEdit(r)}
-              >
-                ✎
-              </button>
-              <button
-                className="role-del"
-                title="Sil"
-                onClick={() => removeRole(r.name)}
-              >
-                ✕
-              </button>
-            </span>
-          ))}
+                {p.role !== "customer" && (
+                  <span className="pill pu-staff">{p.role === "admin" ? "Yönetici" : "Personel"}</span>
+                )}
+                <span className={"pill " + (p.marketing_consent_at ? "active" : "paused")}>
+                  {p.marketing_consent_at ? "Pazarlama izni var" : "Pazarlama izni yok"}
+                </span>
+              </div>
+
+              <div className="us-stats">
+                <div><b>{a?.stamps ?? 0}</b><span>Yaprak</span></div>
+                <div><b>{a?.rewards ?? 0}</b><span>Ücretsiz kahve</span></div>
+                <div><b>{a?.total_coffee ?? 0}</b><span>Toplam kahve</span></div>
+                <div><b>{a?.rewards_redeemed ?? 0}</b><span>Kullanılan kahve</span></div>
+                <div><b>{d.gifts?.sent ?? 0} / {d.gifts?.received ?? 0}</b><span>Hediye (gönd./alınan)</span></div>
+                <div><b>{d.referrals ?? 0}</b><span>Davet ettiği</span></div>
+              </div>
+
+              <dl className="us-kv">
+                <dt>E-posta</dt><dd>{p.email || "—"}</dd>
+                <dt>Telefon</dt><dd>{p.phone || "—"}</dd>
+                <dt>Doğum tarihi</dt><dd>{p.birth_date ? fmtDate(p.birth_date) : "—"}</dd>
+                <dt>Katılım</dt><dd>{fmtDateTime(p.created_at)}</dd>
+                <dt>Son görülme</dt><dd>{p.last_seen_at ? fmtRel(p.last_seen_at) : "—"}</dd>
+                <dt>Son alışveriş</dt><dd>{a?.last_purchase_at ? fmtRel(a.last_purchase_at) : "—"}</dd>
+                <dt>Davet kodu</dt><dd className="us-mono">{p.invite_code || "—"}</dd>
+                <dt>Davet eden</dt><dd>{d.referred_by?.name || "—"}</dd>
+                <dt>Push cihazı</dt><dd>{d.push_devices ?? 0}</dd>
+                <dt>Pazarlama izni</dt><dd>{p.marketing_consent_at ? fmtDate(p.marketing_consent_at) : "Yok"}</dd>
+                <dt>Sözleşme</dt><dd>{p.terms_version ? `${p.terms_version} · ${fmtDate(p.terms_accepted_at)}` : "—"}</dd>
+                <dt>Liderlik tablosu</dt><dd>{p.show_on_leaderboard ? "Adı görünür" : "Gizli (“Serenity üyesi”)"}</dd>
+              </dl>
+
+              <div className="rv-tabs us-tabs">
+                {TABS.map((t) => (
+                  <button
+                    key={t.key}
+                    className={"rv-tab" + (tab === t.key ? " active" : "")}
+                    onClick={() => setTab(t.key)}
+                  >
+                    {t.label} ({t.n})
+                  </button>
+                ))}
+              </div>
+
+              {tab === "events" &&
+                (d.events?.length ? (
+                  <ul className="us-list">
+                    {d.events.map((e) => {
+                      const k = eventKind(e.kind);
+                      const deltas = [
+                        e.stamps_delta ? `${e.stamps_delta > 0 ? "+" : ""}${e.stamps_delta} yaprak` : null,
+                        e.rewards_delta ? `${e.rewards_delta > 0 ? "+" : ""}${e.rewards_delta} kahve` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return (
+                        <li key={e.id}>
+                          <span className="us-list-ic" aria-hidden="true">{k.icon}</span>
+                          <span className="us-list-main">
+                            <b>{e.title}</b>
+                            <small>
+                              {k.label}
+                              {e.description ? ` · ${e.description}` : ""}
+                            </small>
+                          </span>
+                          <span className="us-list-meta">
+                            {deltas}
+                            <small>{fmtRel(e.created_at)}</small>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <div className="empty">Hareket yok.</div>
+                ))}
+              {tab === "coupons" &&
+                (d.coupons?.length ? (
+                  <ul className="us-list">
+                    {d.coupons.map((c) => {
+                      const expired = !c.used_at && new Date(c.expires_at) <= new Date();
+                      return (
+                        <li key={c.id}>
+                          <span className="us-list-ic" aria-hidden="true">🎟️</span>
+                          <span className="us-list-main">
+                            <b>{c.title}</b>
+                            <small>
+                              {c.value} · {c.source === "admin" ? "panelden tanımlandı" : "çarktan"} · {fmtDate(c.won_at)}
+                            </small>
+                          </span>
+                          <span className="us-list-meta">
+                            {c.used_at ? (
+                              <span className="pill paused">Kullanıldı</span>
+                            ) : expired ? (
+                              <span className="pill passive">Süresi doldu</span>
+                            ) : (
+                              <span className="pill active">Geçerli</span>
+                            )}
+                            <small>{c.used_at ? fmtRel(c.used_at) : `son gün ${fmtDate(c.expires_at)}`}</small>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <div className="empty">Kupon yok.</div>
+                ))}
+              {tab === "games" &&
+                (d.games?.length ? (
+                  <ul className="us-list">
+                    {d.games.map((g) => (
+                      <li key={g.game_id + g.month}>
+                        <span className="us-list-ic" aria-hidden="true">🎮</span>
+                        <span className="us-list-main">
+                          <b>{g.game_id}</b>
+                          <small>{fmtDate(g.month, { day: undefined })}</small>
+                        </span>
+                        <span className="us-list-meta">
+                          En iyi {fmt(g.best)}
+                          <small>{fmt(g.plays)} oyun</small>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="empty">Oyun skoru yok.</div>
+                ))}
+              {tab === "feedback" &&
+                (d.feedback?.length ? (
+                  <ul className="us-list">
+                    {d.feedback.map((t) => (
+                      <li key={t.id}>
+                        <span className="us-list-ic" aria-hidden="true">💬</span>
+                        <span className="us-list-main">
+                          <b>{"🍃".repeat(t.rating)} {t.rating}/5</b>
+                        </span>
+                        <span className="us-list-meta">
+                          {FEEDBACK_STATUS[t.status]?.label || t.status}
+                          <small>{fmtRel(t.last_message_at)}</small>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="empty">Görüş yok.</div>
+                ))}
+            </>
+          ) : null}
         </div>
-      )}
-    </section>
+
+        {p && (
+          <footer className="ct-drawer-foot us-drawer-foot">
+            <button className="btn-primary" disabled={!canEdit} onClick={() => onAdjust(asRow)}>
+              ☕ Yaprak / kahve
+            </button>
+            <button className="btn-secondary" disabled={!canEdit || !p.is_active} onClick={() => onCoupon(asRow)}>
+              🎟️ Kupon
+            </button>
+            <button
+              className="btn-secondary"
+              disabled={!canEdit}
+              onClick={async () => {
+                if (await onToggleActive(asRow)) loadDetail();
+              }}
+            >
+              {p.is_active ? "⏸ Pasifleştir" : "▶ Aktifleştir"}
+            </button>
+            <span className="ct-foot-space" />
+            {admin && (
+              <button className="ct-del" onClick={() => onDelete(asRow)}>
+                🗑 Sil
+              </button>
+            )}
+          </footer>
+        )}
+      </aside>
+    </div>
   );
 }
 
 // =============================================================================
 // Bedava kahve modalı — HEDEF ODAKLI: "yeni bakiye kaç olsun?" tek ekran.
-// Eski iki-sekmeli (delta vs set) tasarım karışıktı; ikisi de aynı sonuca
-// (bakiyeyi değiştir) varıyordu. Artık admin hedef sayıyı belirler, modal
-// bunu doğrudan set eder (onSet). Hızlı butonlar +/- delta uygular.
+// Serenity: admin_adjust_loyalty fark (delta) alır → hedef − mevcut gönderilir.
+// Ek olarak yaprak düzeltmesi ve zorunlu açıklama notu (denetim kaydı).
 // =============================================================================
-function FreeCoffeeModal({ user, onClose, onSet }) {
+function FreeCoffeeModal({ user, stampGoal, onClose, onSet }) {
   const current = freeOf(user);
+  const currentStamps = Math.max(0, user.stamps || 0);
   const [target, setTarget] = useState(current); // hedef yeni bakiye
+  const [stampTarget, setStampTarget] = useState(currentStamps);
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const name = displayName(user);
 
-  const value = Math.max(0, Number(target) || 0);
+  const minFree = Math.max(0, current - MAX_REWARD_DELTA);
+  const maxFree = current + MAX_REWARD_DELTA;
+  const value = Math.min(maxFree, Math.max(minFree, Number(target) || 0));
   const delta = value - current; // önizleme için fark
-  const changed = value !== current;
 
-  // Hedef bakiyeye ayarla.
+  const minStamps = Math.max(0, currentStamps - MAX_STAMP_DELTA);
+  const maxStamps = currentStamps + MAX_STAMP_DELTA;
+  const stampValue = Math.min(maxStamps, Math.max(minStamps, Number(stampTarget) || 0));
+  const stampDelta = stampValue - currentStamps;
+
+  const changed = delta !== 0 || stampDelta !== 0;
+  const noteOk = note.trim().length >= 3;
+
   async function save() {
     setBusy(true);
-    const ok = await onSet(user.id, value);
+    const ok = await onSet(user.id, stampDelta, delta, note.trim());
     setBusy(false);
     if (ok) onClose();
   }
 
-  // Hızlı +/- (hedefi göreli değiştirir; alt sınır 0).
-  const bump = (d) => setTarget((v) => Math.max(0, (Number(v) || 0) + d));
+  // Hızlı +/- (hedefi göreli değiştirir; sınırlar içinde).
+  const bump = (d) =>
+    setTarget((v) => Math.min(maxFree, Math.max(minFree, (Number(v) || 0) + d)));
+  const bumpStamps = (d) =>
+    setStampTarget((v) => Math.min(maxStamps, Math.max(minStamps, (Number(v) || 0) + d)));
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -921,7 +981,8 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
           </button>
         </div>
         <p className="modal-sub">
-          <b>{name}</b> kullanıcısının bedava kahve hakkını ayarla.
+          <b>{name}</b> kullanıcısının bedava kahve hakkını ve yaprağını ayarla.
+          Değişiklik hareket geçmişine ve denetim kaydına yazılır.
         </p>
 
         <div className="modal-body">
@@ -943,7 +1004,7 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
                 {value}
               </span>
             </div>
-            {changed && (
+            {delta !== 0 && (
               <span className={"fc-delta" + (delta > 0 ? " up" : " down")}>
                 {delta > 0 ? `+${delta}` : delta}
               </span>
@@ -956,14 +1017,15 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
               type="button"
               className="fc-step-btn"
               onClick={() => bump(-1)}
-              disabled={value <= 0}
+              disabled={value <= minFree}
               aria-label="Azalt"
             >
               −
             </button>
             <input
               type="number"
-              min={0}
+              min={minFree}
+              max={maxFree}
               className="fc-step-input"
               value={target}
               onChange={(e) => setTarget(e.target.value)}
@@ -972,6 +1034,7 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
               type="button"
               className="fc-step-btn"
               onClick={() => bump(1)}
+              disabled={value >= maxFree}
               aria-label="Artır"
             >
               +
@@ -988,6 +1051,7 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
                   type="button"
                   className="fc-quick-btn"
                   onClick={() => bump(n)}
+                  disabled={value >= maxFree}
                 >
                   +{n}
                 </button>
@@ -995,13 +1059,66 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
               <button
                 type="button"
                 className="fc-quick-btn fc-quick-zero"
-                onClick={() => setTarget(0)}
+                onClick={() => setTarget(minFree)}
                 disabled={current === 0 && value === 0}
-                title="Tüm bedava hakları sıfırla"
+                title="Bedava hakları sıfırla (tek seferde en çok 20)"
               >
                 Sıfırla
               </button>
             </div>
+          </div>
+
+          {/* Yaprak düzeltmesi — kart dolarsa sunucu ücretsiz kahveye çevirir */}
+          <div className="field">
+            <label>
+              Yaprak ({currentStamps}/{stampGoal} → {stampValue}
+              {stampDelta !== 0 ? `, ${stampDelta > 0 ? "+" : ""}${stampDelta}` : ""})
+            </label>
+            <div className="fc-stepper">
+              <button
+                type="button"
+                className="fc-step-btn"
+                onClick={() => bumpStamps(-1)}
+                disabled={stampValue <= minStamps}
+                aria-label="Yaprak azalt"
+              >
+                −
+              </button>
+              <input
+                type="number"
+                min={minStamps}
+                max={maxStamps}
+                className="fc-step-input"
+                value={stampTarget}
+                onChange={(e) => setStampTarget(e.target.value)}
+              />
+              <button
+                type="button"
+                className="fc-step-btn"
+                onClick={() => bumpStamps(1)}
+                disabled={stampValue >= maxStamps}
+                aria-label="Yaprak artır"
+              >
+                +
+              </button>
+            </div>
+            {stampDelta > 0 && (
+              <span className="field-hint">Kart dolarsa yapraklar ücretsiz kahveye döner.</span>
+            )}
+          </div>
+
+          <div className="field">
+            <label>Açıklama notu (zorunlu)</label>
+            <textarea
+              rows={2}
+              maxLength={200}
+              value={note}
+              placeholder="Ör. Kasa arızası nedeniyle eksik yaprak"
+              onChange={(e) => setNote(e.target.value)}
+            />
+            <span className="field-hint">
+              Pozitif kahvede müşteriye bildirim metni olarak da gider.
+            </span>
           </div>
         </div>
 
@@ -1011,8 +1128,9 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
           </button>
           <button
             className="btn-primary"
-            disabled={busy || !changed}
+            disabled={busy || !changed || !noteOk}
             onClick={save}
+            title={changed && !noteOk ? "Açıklama notu en az 3 karakter olmalı" : ""}
           >
             {busy ? "Kaydediliyor…" : "Kaydet"}
           </button>
@@ -1023,213 +1141,111 @@ function FreeCoffeeModal({ user, onClose, onSet }) {
 }
 
 // =============================================================================
-// Rol atama modalı
+// Kupon tanımlama modalı — admin_give_coupon (Serenity'ye özel)
 // =============================================================================
-function RoleModal({ user, roles, tierOptions, onClose, onSet }) {
-  const [selected, setSelected] = useState(user.custom_role || "");
-  const [applyDefault, setApplyDefault] = useState(true);
-  // Sabit seviye — "" = otomatik. Kullanıcının mevcut forced_tier'ı ile başlar.
-  const [tier, setTier] = useState(user.forced_tier || "");
+function CouponModal({ user, onClose, onGive }) {
+  const [prizes, setPrizes] = useState([]);
+  const [prize, setPrize] = useState("");
+  const [days, setDays] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const name = displayName(user);
-  const selectedDef = roles.find((r) => r.name === selected);
-  const tierOf = (key) => tierOptions.find((t) => t.key === key);
-  const currentTier = user.forced_tier ? tierOf(user.forced_tier) : null;
+  const sel = prizes.find((x) => x.id === prize);
 
-  // Esc ile kapat — sheet/modal alışkanlığı.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase
+        .from("wheel_prizes")
+        .select("id, title, value, valid_days, is_active")
+        .order("sort", { ascending: true });
+      if (!cancelled && !error && Array.isArray(data)) setPrizes(data);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const d = days === "" ? null : Number(days);
+  const daysOk = d === null || (Number.isInteger(d) && d >= 1 && d <= 90);
+
   async function submit() {
     setBusy(true);
-    const ok = await onSet(user.id, selected, applyDefault, tier);
+    const ok = await onGive(user.id, prize, d, note.trim());
     setBusy(false);
     if (ok) onClose();
   }
 
-  // "Rolsüz" + tanımlı roller — hepsi aynı seçilebilir kart biçiminde.
-  const roleChoices = [
-    { name: "", label: "Rolsüz", color: null, meta: ["Rol atanmaz"] },
-    ...roles.map((r) => ({
-      name: r.name,
-      label: r.name,
-      color: r.color || "#B87333",
-      meta: [
-        r.default_free_coffees > 0 ? `+${r.default_free_coffees} bedava` : null,
-        r.tier ? `${tierOf(r.tier)?.label || r.tier} seviye` : null,
-      ].filter(Boolean),
-    })),
-  ];
-
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal rm-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="rm-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* SABİT BAŞLIK — gövde kayarken yerinde kalır */}
-        <div className="rm-head">
-          <div className="rm-avatar" aria-hidden="true">
-            {(name.trim()[0] || "?").toLocaleUpperCase("tr")}
-          </div>
-          <div className="rm-head-text">
-            <h3 id="rm-title">Rol &amp; Seviye</h3>
-            <div className="rm-user">
-              <b>{name}</b>
-              {user.email && name !== user.email && <span>{user.email}</span>}
-            </div>
-            {(user.custom_role || currentTier) && (
-              <div className="rm-current">
-                {user.custom_role && <span className="rm-tag">🏷️ {user.custom_role}</span>}
-                {currentTier && (
-                  <span className="rm-tag">
-                    {currentTier.emoji} {currentTier.label}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-          <button className="modal-x" onClick={onClose} aria-label="Kapat">
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>Kupon Tanımla</h3>
+          <button className="modal-x" onClick={onClose}>
             ✕
           </button>
         </div>
+        <p className="modal-sub">
+          <b>{name}</b> kullanıcısına çark kuponu tanımla (ör. şikâyet telafisi).
+          Müşteriye bildirim gider ve denetim kaydına yazılır.
+        </p>
 
-        {/* KAYAN GÖVDE */}
-        <div className="rm-body">
-          <section className="rm-section">
-            <div className="rm-section-head">
-              <h4>Rol</h4>
-              <span>{roles.length} rol tanımlı</span>
-            </div>
-            {roles.length === 0 ? (
-              <div className="empty">
-                Henüz rol tanımlı değil. Rol atamak için önce yukarıdaki{" "}
-                <b>Roller</b> bölümünden <b>+ Yeni Rol</b> oluştur. (Seviye
-                atamak için role gerek yok.)
-              </div>
-            ) : (
-              <div className="rm-grid rm-grid-roles" role="radiogroup" aria-label="Rol">
-                {roleChoices.map((r) => {
-                  const on = selected === r.name;
-                  return (
-                    <button
-                      key={r.name || "none"}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      className={"rm-option" + (on ? " on" : "")}
-                      onClick={() => setSelected(r.name)}
-                      title={r.label}
-                    >
-                      <span
-                        className={"rm-dot" + (r.color ? "" : " rm-dot-empty")}
-                        style={r.color ? { background: r.color } : undefined}
-                      />
-                      <span className="rm-option-text">
-                        <span className="rm-option-label">{r.label}</span>
-                        {r.meta.length > 0 && (
-                          <span className="rm-option-meta">{r.meta.join(" · ")}</span>
-                        )}
-                      </span>
-                      <span className="rm-check" aria-hidden="true">✓</span>
-                    </button>
-                  );
-                })}
-              </div>
+        <div className="modal-body">
+          <div className="field">
+            <label>Kupon (çark dilimi)</label>
+            <select
+              className="filter-select"
+              value={prize}
+              onChange={(e) => setPrize(e.target.value)}
+            >
+              <option value="">Seç…</option>
+              {prizes.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.title} ({x.value}){x.is_active ? "" : " · çarkta pasif"}
+                </option>
+              ))}
+            </select>
+            {prizes.length === 0 && (
+              <span className="field-hint">Henüz çark dilimi yok — Ayarlar → Çark'tan ekle.</span>
             )}
-
-            {/* Seçili rolün seviyesi varsa net bir bilgilendirme kutusu */}
-            {selectedDef?.tier && (
-              <div className="info-box">
-                <span className="info-box-ic">✨</span>
-                <span>
-                  Bu rol <b>{tierOf(selectedDef.tier)?.label || selectedDef.tier}</b>{" "}
-                  seviyesi verir — kullanıcı her damgada bu seviyenin indirimini
-                  kazanır (kahve sayısından bağımsız).
-                </span>
-              </div>
-            )}
-
-            {/* Rolün varsayılan bedava kahvesi varsa ekleme toggle'ı */}
-            {selected && (selectedDef?.default_free_coffees || 0) > 0 && (
-              <label className="toggle-row toggle-inset">
-                <div className="toggle-info">
-                  <span className="toggle-label">Varsayılan bedava kahveyi ekle</span>
-                  <span className="toggle-desc">
-                    +{selectedDef.default_free_coffees} bedava kahve hakkı
-                  </span>
-                </div>
-                <span className="switch">
-                  <input
-                    type="checkbox"
-                    checked={applyDefault}
-                    onChange={(e) => setApplyDefault(e.target.checked)}
-                  />
-                  <span className="slider" />
-                </span>
-              </label>
-            )}
-          </section>
-
-          {/* Kullanıcıya ÖZEL seviye override — rolden bağımsız. Genelde role
-              seviye bağlamak yeterli; bu, tek kişiye rol dışı ekstra içindir. */}
-          <section className="rm-section">
-            <div className="rm-section-head">
-              <h4>Kişiye Özel Seviye</h4>
-              <span>İsteğe bağlı</span>
-            </div>
-            <div className="rm-grid rm-grid-tiers" role="radiogroup" aria-label="Kişiye özel seviye">
-              {tierOptions.map((t) => {
-                const on = tier === t.key;
-                const sub = !t.key
-                  ? "Kahve sayısına göre"
-                  : t.discount > 0
-                    ? `%${t.discount} indirim`
-                    : "İndirim yok";
-                return (
-                  <button
-                    key={t.key || "auto"}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    className={"rm-option rm-tier" + (on ? " on" : "")}
-                    onClick={() => setTier(t.key)}
-                    title={t.key ? t.label : "Otomatik"}
-                  >
-                    <span className="rm-tier-emoji">{t.emoji}</span>
-                    <span className="rm-option-text">
-                      <span className="rm-option-label">{t.key ? t.label : "Otomatik"}</span>
-                      <span className="rm-option-meta">
-                        {sub}
-                        {t.student ? " · öğrenci" : ""}
-                      </span>
-                    </span>
-                    <span className="rm-check" aria-hidden="true">✓</span>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="modal-note">
-              Genelde <b>role seviye bağlamak yeterli</b> — bunu Otomatik bırak.
-              Yalnızca bu kişiye, rolünden bağımsız ekstra seviye vermek istersen
-              seç. Kullanıcı zaten daha üst seviyedeyse <b>düşürülmez</b>.
-            </p>
-          </section>
+          </div>
+          <div className="field">
+            <label>Geçerlilik (gün)</label>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={days}
+              placeholder={sel?.valid_days ? String(sel.valid_days) : "Varsayılan"}
+              onChange={(e) => setDays(e.target.value)}
+            />
+            <span className="field-hint">
+              Boş bırakılırsa {sel?.valid_days ? `dilimin süresi (${sel.valid_days} gün)` : "çark ayarındaki süre"} kullanılır (1–90).
+            </span>
+          </div>
+          <div className="field">
+            <label>Not</label>
+            <input
+              maxLength={100}
+              value={note}
+              placeholder="İsteğe bağlı; bildirim metnine eklenir"
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
         </div>
 
-        {/* SABİT ALT ÇUBUK */}
-        <div className="modal-actions rm-actions">
+        <div className="modal-actions">
           <button className="btn-secondary" onClick={onClose}>
             Vazgeç
           </button>
-          <button className="btn-primary" disabled={busy} onClick={submit}>
-            {busy ? "Kaydediliyor…" : "Kaydet"}
+          <button className="btn-primary" disabled={busy || !prize || !daysOk} onClick={submit}>
+            {busy ? "Tanımlanıyor…" : "Tanımla"}
           </button>
         </div>
       </div>

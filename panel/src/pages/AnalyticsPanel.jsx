@@ -1,27 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
+import { can, usePanelAccess } from "../lib/panelAccess";
+import { downloadCsv } from "../lib/format";
+import { eventKind } from "../lib/constants";
 import { useToast } from "../components/Toast.jsx";
-import AiCampaigns from "../components/AiCampaigns.jsx";
-import GameInsights, { GAMES } from "../components/GameInsights.jsx";
-import BlogInsights from "../components/BlogInsights.jsx";
-import StaffInsights from "../components/StaffInsights.jsx";
-import AcquisitionInsights from "../components/AcquisitionInsights.jsx";
 import DateRangePicker from "../components/DateRangePicker.jsx";
+import "../styles/AnalyticsPanel.css";
 
 // =============================================================================
-// Analiz — işletmenin nabzı, tek bakışta
+// Analiz — işletmenin nabzı, tek bakışta (Koordinat Analiz sayfasının birebiri)
 // =============================================================================
-// Bilinçli olarak SADE: dört ana sayı, tek grafik, iki liste. Dönem: hazır
-// seçenekler (bugün, dün, bu/geçen hafta, son 7/30 gün, bu/geçen ay, bu yıl)
-// + serbest tarih aralığı (2026-10-11'de geri geldi). 11 kart, fal türleri ve
-// davetler kaldırıldı. Oyunlar bölümü dönemin ilk 3'ünü, kalma süresini ve saat
-// dağılımını gösterir (components/GameInsights.jsx); aylık kazananlar /
-// şüpheli skor silme Ayarlar → Oyunlar'da (ödül dağıtımıyla aynı yerde).
+// Dönem: hazır seçenekler (bugün, dün, bu/geçen hafta, son 7/30 gün, bu/geçen ay,
+// bu yıl) + serbest tarih aralığı. Kıyas ("düne göre ▲ %12") önceki dönemin AYNI
+// SÜRESİYLE yapılır.
 //
-// Kıyas ("düne göre ▲ %12") önceki dönemin AYNI SÜRESİYLE yapılır: salı
-// öğlen "bu hafta", geçen haftanın pazartesi–salı öğlenine kıyaslanır. Eskiden
-// yarım hafta tam haftayla kıyaslanıyor ve trend hep ▼ görünüyordu.
+// Serenity verisi (serentycafe-app/supabase/migrations/20261210100600_admin.sql):
+//   analytics_summary / analytics_series / analytics_hourly / analytics_top_customers /
+//   analytics_tiers           → "analytics" modülü
+//   dashboard_overview        → "dashboard" modülü (günün özeti, bekleyen işler)
+//   admin_game_overview       → "games" ya da "analytics"
+//   admin_wheel_overview      → "wheel" ya da "analytics"
+//   app_events (session_start) → "analytics" (uygulamaya giren kişi)
+// Yalnız "dashboard" yetkisi olan personel yalnız günün özetini görür.
 
 // Türkiye saati sabit UTC+3 (2016'dan beri yaz saati yok).
 const TR_OFFSET_MS = 3 * 60 * 60 * 1000;
@@ -183,12 +184,17 @@ const iso = (ms) => new Date(ms).toISOString();
 // Grafik sütunları — boş saat/gün/aylar 0 olarak doldurulur (eksik gün
 // grafikte hiç görünmeyince "o gün hiç satış yok" okunamıyordu).
 // Tek günlük aralıkta saatlik veri analytics_hourly'den (günün saati) gelir.
+// Serenity: analytics_series günlük satır döndürür ({ day, stamps … }); ay
+// görünümünde günler aya toplanır. hourly = saat başına toplanmış [{ hour, stamps }].
 function buildBars(range, series, hourly) {
   const { bucket } = range;
-  const byKey =
-    bucket === "hour"
-      ? new Map(hourly.map((r) => [Number(r.hour), Number(r.scans) || 0]))
-      : new Map(series.map((r) => [trKey(new Date(r.bucket).getTime(), bucket), Number(r.scans) || 0]));
+  const byKey = new Map();
+  if (bucket === "hour") hourly.forEach((r) => byKey.set(Number(r.hour), Number(r.stamps) || 0));
+  else
+    series.forEach((r) => {
+      const k = bucket === "month" ? String(r.day).slice(0, 7) : String(r.day).slice(0, 10);
+      byKey.set(k, (byKey.get(k) || 0) + (Number(r.stamps) || 0));
+    });
   const now = Date.now();
   const bars = [];
   // TR duvar saati imleci, birimin başına hizalı
@@ -245,19 +251,56 @@ function Trend({ cur, prev }) {
   );
 }
 
-function fullName(u) {
-  const n = `${u.first_name || ""} ${u.last_name || ""}`.trim();
-  return n || u.email || "İsimsiz";
+const fmt = (n) => (Number(n) || 0).toLocaleString("tr-TR");
+
+// Oyun kimliği → panelde gösterilen emoji (uygulamadaki ikonların karşılığı).
+const GAME_EMOJI = { "spoon-hit": "🥄", parrot: "🦜", stack: "☕", "jet-barista": "🚀" };
+// Seviye ikonu (uygulama ikon adı) → emoji
+const TIER_EMOJI = {
+  sprout: "🌱", leaf: "🍃", tree: "🌳", "pine-tree": "🌲", coffee: "☕", star: "⭐", gem: "💎",
+  crown: "👑", trophy: "🏆", medal: "🏅", sparkles: "✨", flame: "🔥",
+};
+const WEEKDAYS = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
+
+// Uygulamaya giren tekil kişi: app_events "session_start" (uygulama, oturum açıkken
+// her açılışta yazar). Satır sınırına takılmamak için sayfa sayfa okunur.
+const OPEN_PAGE = 1000;
+const OPEN_MAX_PAGES = 20;
+async function fetchOpens(fromIso, toIso) {
+  const users = new Map();
+  let truncated = false;
+  for (let i = 0; i < OPEN_MAX_PAGES; i++) {
+    const { data, error } = await supabase
+      .from("app_events")
+      .select("user_id, platform")
+      .eq("name", "session_start")
+      .gte("created_at", fromIso)
+      .lt("created_at", toIso)
+      .order("id", { ascending: true })
+      .range(i * OPEN_PAGE, (i + 1) * OPEN_PAGE - 1);
+    if (error) return null;
+    (data || []).forEach((r) => r.user_id && !users.has(r.user_id) && users.set(r.user_id, r.platform));
+    if (!data || data.length < OPEN_PAGE) break;
+    if (i === OPEN_MAX_PAGES - 1) truncated = true;
+  }
+  let ios = 0;
+  let android = 0;
+  users.forEach((pf) => (pf === "ios" ? ios++ : pf === "android" ? android++ : 0));
+  return { users: users.size, ios, android, truncated };
 }
 
-const fmt = (n) => (Number(n) || 0).toLocaleString("tr-TR");
+const ok = (r) => (!r || r.error ? null : r.data);
 
 export default function AnalyticsPanel() {
   const toast = useToast();
+  const access = usePanelAccess();
+  const canAnalytics = can(access, "analytics");
+  const canDashboard = can(access, "dashboard");
   const [sel, setSel] = useState({ unit: "week", offset: 0 });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
+  const [dash, setDash] = useState(null);
 
   // Grafik / etiketler yüklenen verinin aralığıyla çizilir (yükleme sürerken
   // eski veri yeni aralığın sütunlarına dökülmesin); seçici anında güncellenir.
@@ -272,76 +315,68 @@ export default function AnalyticsPanel() {
     const id = ++reqId.current;
     setLoading(true);
     const range = resolveRange(sel);
-    const cur = { from: iso(range.from), to: iso(range.to) };
-    const prev = { from: iso(range.prev.from), to: iso(range.prev.to) };
-    // Uygulamaya giren tekil kişi (supabase/analytics_app_opens.sql): seçili
-    // dönem + önceki dönemin aynı dilimi (kişi başı bir kez).
-    const opens = (r) => supabase.rpc("analytics_app_opens", { p_from: r.from, p_to: r.to });
-    const [sum, prevSum, ser, hours, top, games, blog, staff, prevStaff, op, prevOp, acq] = await Promise.all([
-      supabase.rpc("analytics_summary", { p_from: cur.from, p_to: cur.to }),
-      supabase.rpc("analytics_summary", { p_from: prev.from, p_to: prev.to }),
-      range.bucket === "hour"
-        ? Promise.resolve({ data: [] })
-        : supabase.rpc("analytics_series", {
-            p_bucket: range.bucket,
-            p_from: cur.from,
-            p_to: cur.to,
-          }),
-      supabase.rpc("analytics_hourly", { p_from: cur.from, p_to: cur.to }),
-      supabase.rpc("analytics_top_users", { p_from: cur.from, p_to: cur.to, p_limit: 5 }),
-      supabase.rpc("analytics_games_detail", { p_from: cur.from, p_to: cur.to }),
-      supabase.rpc("analytics_blog_detail", { p_from: cur.from, p_to: cur.to }),
-      // Personel başına QR okutma (supabase/staff_scans.sql)
-      supabase.rpc("analytics_staff", { p_from: cur.from, p_to: cur.to }),
-      supabase.rpc("analytics_staff", { p_from: prev.from, p_to: prev.to }),
-      opens(cur),
-      opens(prev),
-      // Kayıt / kurulum / cihaz (supabase/app_installs.sql)
-      supabase.rpc("analytics_acquisition", {
-        p_from: cur.from,
-        p_to: cur.to,
-        p_prev_from: prev.from,
-        p_prev_to: prev.to,
-        p_bucket: range.bucket,
-      }),
+    // Serenity RPC'leri aralığı iki uç dahil (between) sayar → [from, to) için 1 ms geri.
+    const cur = { from: iso(range.from), to: iso(range.to - 1) };
+    const prev = { from: iso(range.prev.from), to: iso(Math.max(range.prev.from, range.prev.to - 1)) };
+    const none = Promise.resolve(null);
+    const [dashRes, sum, prevSum, ser, hours, top, tiers, tierNames, games, wheel, op, prevOp] = await Promise.all([
+      canDashboard ? supabase.rpc("dashboard_overview") : none,
+      canAnalytics ? supabase.rpc("analytics_summary", { p_from: cur.from, p_to: cur.to }) : none,
+      canAnalytics ? supabase.rpc("analytics_summary", { p_from: prev.from, p_to: prev.to }) : none,
+      canAnalytics && range.bucket !== "hour"
+        ? supabase.rpc("analytics_series", { p_from: cur.from, p_to: cur.to })
+        : Promise.resolve({ data: [] }),
+      canAnalytics ? supabase.rpc("analytics_hourly", { p_from: cur.from, p_to: cur.to }) : none,
+      canAnalytics ? supabase.rpc("analytics_top_customers", { p_from: cur.from, p_to: cur.to, p_limit: 5 }) : none,
+      canAnalytics ? supabase.rpc("analytics_tiers") : none,
+      canAnalytics ? supabase.from("tiers").select("id, name, icon, min_coffee").order("min_coffee") : none,
+      // Oyun raporu aylıktır: seçili dönemin son ayı.
+      canAnalytics
+        ? supabase.rpc("admin_game_overview", { p_month: trKey(Math.max(range.from, range.to - 1), "month") + "-01" })
+        : none,
+      canAnalytics ? supabase.rpc("admin_wheel_overview", { p_from: cur.from, p_to: cur.to }) : none,
+      canAnalytics ? fetchOpens(cur.from, iso(range.to)) : none,
+      canAnalytics ? fetchOpens(prev.from, iso(range.prev.to)) : none,
     ]);
-    // RPC yoksa (SQL çalıştırılmadıysa) / yetki yoksa → null, alan "—" gösterir
     if (id !== reqId.current) return;
-    const okOpen = (r) => (!r || r.error || r.data?.error ? null : r.data);
     setLoading(false);
 
-    const err = sum.error || ser.error || hours.error || top.error;
-    if (err || sum.data?.error) {
-      toast.error(
-        sum.data?.error ? "Bu sayfa için yönetici yetkisi gerekli." : "Analiz yüklenemedi: " + err.message,
-      );
+    setDash(ok(dashRes));
+    if (dashRes?.error && !canAnalytics) toast.error("Günün özeti yüklenemedi: " + dashRes.error.message);
+    if (!canAnalytics) {
       setData(null);
       return;
     }
+    const err = sum?.error || ser?.error || hours?.error || top?.error;
+    if (err) {
+      toast.error(err.code === "42501" ? "Bu sayfa için analiz yetkisi gerekli." : "Analiz yüklenemedi: " + err.message);
+      setData(null);
+      return;
+    }
+    // Saatlik veri gün × saat gelir → günün saatine ve haftanın gününe topla.
+    const byHour = new Map();
+    const byDow = new Map();
+    (hours.data || []).forEach((r) => {
+      byHour.set(Number(r.hour), (byHour.get(Number(r.hour)) || 0) + (Number(r.stamps) || 0));
+      byDow.set(Number(r.dow), (byDow.get(Number(r.dow)) || 0) + (Number(r.stamps) || 0));
+    });
     setData({
       range,
       s: sum.data || {},
-      p: prevSum.error || prevSum.data?.error ? null : prevSum.data,
+      p: ok(prevSum),
       series: ser.data || [],
-      hourly: hours.data || [],
+      hourly: [...byHour].map(([hour, stamps]) => ({ hour, stamps })),
+      dow: [...byDow].map(([dow, stamps]) => ({ dow, stamps })),
       top: top.data || [],
-      // Oyun detayı ana sayıları bozmasın: hata/yetki yoksa bölüm boş kalır.
-      games: games.error || games.data?.error ? null : games.data,
-      // Blog da aynı kural: RPC yoksa (SQL çalıştırılmadıysa) bölüm uyarı gösterir.
-      blog: blog.error || blog.data?.error ? null : blog.data,
-      staff: staff.error || staff.data?.error ? null : staff.data,
-      prevStaff: prevStaff.error || prevStaff.data?.error ? null : prevStaff.data,
-      opens: okOpen(op),
-      acquisition: okOpen(acq),
-      acqRange: cur,
-      // Sayım başlangıcından (counted_from) önceki dönemle kıyas yapılmaz
-      prevOpens:
-        okOpen(op)?.counted_from && new Date(prev.to) <= new Date(okOpen(op).counted_from)
-          ? null
-          : okOpen(prevOp),
+      tiers: ok(tiers),
+      tierNames: ok(tierNames) || [],
+      games: ok(games),
+      wheel: ok(wheel),
+      opens: op,
+      prevOpens: prevOp,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selKey]);
+  }, [selKey, canAnalytics, canDashboard]);
 
   useEffect(() => {
     load();
@@ -349,6 +384,7 @@ export default function AnalyticsPanel() {
 
   // ← / → dönemi kaydırır (yazı alanında ya da takvim açıkken değil)
   useEffect(() => {
+    if (!canAnalytics) return undefined;
     const onKey = (e) => {
       if (pickerOpen || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
@@ -357,7 +393,7 @@ export default function AnalyticsPanel() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pickerOpen]);
+  }, [pickerOpen, canAnalytics]);
 
   const bars = useMemo(() => (data ? buildBars(data.range, data.series, data.hourly) : []), [data]);
   const maxBar = bars.reduce((m, b) => Math.max(m, b.value), 0);
@@ -365,35 +401,95 @@ export default function AnalyticsPanel() {
   // En yoğun saat — personel planı için tek cümle.
   const peakHour = useMemo(() => {
     if (!data?.hourly?.length) return null;
-    const best = data.hourly.reduce((a, b) => (Number(b.scans) > Number(a.scans) ? b : a));
-    if (!Number(best.scans)) return null;
+    const best = data.hourly.reduce((a, b) => (Number(b.stamps) > Number(a.stamps) ? b : a));
+    if (!Number(best.stamps)) return null;
     const h = Number(best.hour);
     return `${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00`;
   }, [data]);
 
+  // Yoğun saatler: 24 sütun (günün saati) + en yoğun gün
+  const hourBars = useMemo(() => {
+    const m = new Map((data?.hourly || []).map((r) => [Number(r.hour), Number(r.stamps) || 0]));
+    return Array.from({ length: 24 }, (_, h) => ({
+      key: h,
+      label: h % 3 === 0 ? String(h).padStart(2, "0") : "",
+      title: `${String(h).padStart(2, "0")}:00`,
+      value: m.get(h) || 0,
+    }));
+  }, [data]);
+  const maxHour = hourBars.reduce((m, b) => Math.max(m, b.value), 0);
+  const peakDay = useMemo(() => {
+    if (!data?.dow?.length) return null;
+    const best = data.dow.reduce((a, b) => (b.stamps > a.stamps ? b : a));
+    return best.stamps ? WEEKDAYS[best.dow - 1] : null;
+  }, [data]);
+
   const s = data?.s || {};
   const p = data?.p;
-  const kpis = [
-    { key: "scans", label: "Satılan kahve", hint: "QR okutma" },
-    { key: "unique_users", label: "Gelen müşteri", hint: "farklı kişi" },
-    { key: "new_users", label: "Yeni üye", hint: "uygulamaya kaydolan" },
-    { key: "free_given", label: "Ücretsiz kahve", hint: "kullanılan ikram" },
-  ];
+  const today = dash?.today || {};
+  const totals = dash?.totals || {};
+
+  // Dört ana sayı. Yalnız günün özeti yetkisinde değerler dashboard_overview'dan gelir.
+  const kpis = canAnalytics
+    ? [
+        { key: "stamps", label: "Satılan kahve", hint: "verilen yaprak" },
+        { key: "buyers", label: "Gelen müşteri", hint: "farklı kişi" },
+        { key: "new_users", label: "Yeni üye", hint: "uygulamaya kaydolan" },
+        { key: "rewards_redeemed", label: "Ücretsiz kahve", hint: "kullanılan ikram" },
+      ].map((k) => ({ ...k, value: s[k.key], prev: p ? p[k.key] ?? 0 : null }))
+    : [
+        { key: "stamps", label: "Satılan kahve", hint: "bugün verilen yaprak", value: today.stamps },
+        { key: "customers", label: "Gelen müşteri", hint: "bugün, farklı kişi", value: today.customers },
+        { key: "new_users", label: "Yeni üye", hint: "bugün kaydolan", value: today.new_users },
+        { key: "redemptions", label: "Ücretsiz kahve", hint: "bugün kullanılan", value: today.redemptions },
+      ].map((k) => ({ ...k, prev: null }));
 
   const usage = [
-    { icon: "🎮", label: "Oyun oynayan", value: s.game_players, prev: p?.game_players },
-    { icon: "🔮", label: "Fal baktıran", value: s.fal_readers, prev: p?.fal_readers },
+    { icon: "🎮", label: "Oyun oynayan", value: s.game_players, prev: p?.game_players, unit: "kişi" },
+    { icon: "🎡", label: "Çark çevirme", value: s.spins, prev: p?.spins, unit: "kez" },
+    { icon: "🎟️", label: "Kullanılan kupon", value: s.coupons_used, prev: p?.coupons_used, unit: "kupon" },
+    { icon: "🎁", label: "Kahve hediyesi", value: s.gifts, prev: p?.gifts, unit: "kahve" },
+    { icon: "🤝", label: "Ödüllenen davet", value: s.referrals, prev: p?.referrals, unit: "kişi" },
+    {
+      icon: "💬",
+      label: s.avg_rating ? `Görüş · ort. ${String(s.avg_rating).replace(".", ",")} / 5` : "Görüş",
+      value: s.feedback,
+      prev: p?.feedback,
+      unit: "görüş",
+    },
   ];
 
-  // Oyun başına tur + oyuncu. Oynanmamış oyunlar da 0 ile listelenir
-  // (hiç görünmemesi "veri yok" ile "kimse oynamadı"yı ayırt ettirmiyordu).
+  // Seviye dağılımı — bugün itibarıyla aktif üyeler (seviye sırasıyla)
+  const tierRows = useMemo(() => {
+    if (!data?.tiers) return [];
+    const names = data.tierNames || [];
+    const rows = data.tiers.map((t) => {
+      const i = names.findIndex((n) => n.id === t.tier);
+      const meta = names[i];
+      return {
+        key: t.tier,
+        order: i < 0 ? (t.tier === "none" ? -1 : 99) : i,
+        name: t.tier === "none" ? "Seviyesiz" : meta?.name || t.tier,
+        emoji: t.tier === "none" ? "·" : TIER_EMOJI[meta?.icon] || "🍃",
+        hint: meta ? `${meta.min_coffee}+ kahve` : "",
+        users: Number(t.users) || 0,
+      };
+    });
+    const total = rows.reduce((a, r) => a + r.users, 0);
+    return rows
+      .map((r) => ({ ...r, share: total ? Math.round((r.users / total) * 100) : 0 }))
+      .sort((a, b) => a.order - b.order);
+  }, [data]);
+  const maxTier = tierRows.reduce((m, r) => Math.max(m, r.users), 0);
+
+  // Oyun başına tur + oyuncu (seçili dönemin ayı). Oynanmamış oyunlar da 0 ile listelenir.
   const gameRows = useMemo(() => {
-    const byKey = new Map((data?.games?.games || []).map((g) => [g.game, g]));
-    const rows = Object.keys(GAMES).map((key) => ({
-      key,
-      ...GAMES[key],
-      plays: Number(byKey.get(key)?.plays) || 0,
-      players: Number(byKey.get(key)?.players) || 0,
+    const rows = (data?.games?.games || []).map((g) => ({
+      key: g.id,
+      name: g.name,
+      emoji: GAME_EMOJI[g.id] || "🎮",
+      plays: Number(g.plays) || 0,
+      players: Number(g.players) || 0,
     }));
     const total = rows.reduce((t, r) => t + r.plays, 0);
     return rows
@@ -401,290 +497,568 @@ export default function AnalyticsPanel() {
       .sort((a, b) => b.plays - a.plays || b.players - a.players);
   }, [data]);
   const maxPlays = gameRows[0]?.plays || 0;
+  const gameMonth = data?.games?.month
+    ? new Date(`${data.games.month}T12:00:00Z`).toLocaleDateString("tr-TR", { month: "long", year: "numeric", timeZone: "UTC" })
+    : "";
+
+  // Çark: dilim başına kazanılan / kullanılan kupon (seçili dönem)
+  const wheelRows = useMemo(
+    () =>
+      (data?.wheel?.by_prize || [])
+        .map((w) => ({ key: w.prize_id, title: w.title, won: Number(w.won) || 0, used: Number(w.used) || 0 }))
+        .sort((a, b) => b.won - a.won),
+    [data]
+  );
+  const maxWon = wheelRows.reduce((m, r) => Math.max(m, r.won), 0);
+
+  function exportCsv() {
+    if (!data) return;
+    const rows = data.series.filter((r) => String(r.day) >= trKey(data.range.from, "day") && String(r.day) <= trKey(data.range.to - 1, "day"));
+    downloadCsv(`serenity-analiz-${trKey(data.range.from, "day")}_${trKey(data.range.to - 1, "day")}.csv`, rows, [
+      { label: "Gün", key: "day" },
+      { label: "Satılan kahve (yaprak)", key: "stamps" },
+      { label: "Gelen müşteri", key: "buyers" },
+      { label: "Yeni üye", key: "new_users" },
+      { label: "Ücretsiz kahve", key: "redemptions" },
+      { label: "Çark çevirme", key: "spins" },
+      { label: "Kupon kullanımı", key: "coupons_used" },
+    ]);
+  }
+
+  const busy = loading || (canAnalytics ? !data : !dash);
+  const go = (module) => can(access, module);
 
   return (
     <div className="wrap">
       <div className="page-head">
         <div>
           <h1>Analiz</h1>
-          <p className="page-sub">Seçtiğin dönemde kafede ve uygulamada neler oldu.</p>
+          <p className="page-sub">
+            {canAnalytics
+              ? "Seçtiğin dönemde kafede ve uygulamada neler oldu."
+              : `${new Date().toLocaleDateString("tr-TR", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Istanbul" })} · günün özeti ve bekleyen işler.`}
+          </p>
         </div>
-      </div>
-
-      {/* Dönem: hazır çipler + ◀ seçili aralık ▶ (takvim açar) */}
-      <div className="an-toolbar">
-        <div className="an-presets" role="group" aria-label="Hazır dönemler">
-          {PRESETS.map((x) => (
-            <button
-              key={x.label}
-              className={"chip" + (sameSel(x.sel(), sel) ? " on" : "")}
-              onClick={() => setSel(x.sel())}
-            >
-              {x.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="an-nav-wrap">
-          <div className="an-nav">
-            <button
-              className="an-nav-step"
-              onClick={() => setSel((v) => shiftSel(v, -1))}
-              title="Önceki dönem (←)"
-              aria-label="Önceki dönem"
-            >
-              ‹
-            </button>
-            <button
-              className={"an-nav-trigger" + (pickerOpen ? " open" : "")}
-              onClick={() => setPickerOpen((o) => !o)}
-              aria-haspopup="dialog"
-              aria-expanded={pickerOpen}
-              title="Tarih ya da aralık seç"
-            >
-              <span className="an-nav-ico" aria-hidden>📅</span>
-              <span className="an-nav-txt">
-                <b>{selected.label}</b>
-                {selected.hint && <small>{selected.hint}</small>}
-              </span>
-              <span className="an-nav-caret" aria-hidden>▾</span>
-            </button>
-            <button
-              className="an-nav-step"
-              onClick={() => setSel((v) => shiftSel(v, 1))}
-              disabled={!canShiftNext(sel)}
-              title="Sonraki dönem (→)"
-              aria-label="Sonraki dönem"
-            >
-              ›
-            </button>
-          </div>
+        {!canAnalytics && (
           <button className="an-nav-step an-refresh" onClick={load} disabled={loading} title="Yenile" aria-label="Yenile">
             {loading ? "…" : "↻"}
           </button>
-
-          {pickerOpen && (
-            <DateRangePicker
-              value={sel.unit ? { from: trKey(selected.from, "day"), to: trKey(Math.min(selected.end, Date.now()) - 1, "day") } : sel}
-              max={todayYmd()}
-              shortcuts={SHORTCUTS.map((x) => ({
-                label: x.label,
-                onPick: () => {
-                  setSel(x.sel());
-                  setPickerOpen(false);
-                },
-              }))}
-              onApply={(v) => {
-                setSel(v);
-                setPickerOpen(false);
-              }}
-              onClose={() => setPickerOpen(false)}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* 0) Uygulamaya giren — seçili dönemde farklı kişi (kişi başı bir kez) */}
-      <div className="stat-card an-today">
-        <div className="an-today-main">
-          <div className="stat-card-lbl">📱 {period.label} uygulamaya giren</div>
-          <div className="stat-card-val">
-            {loading || !data
-              ? "…"
-              : !data.opens || new Date(data.opens.counted_from) > new Date()
-                ? "—"
-                : `${fmt(data.opens.users)} kişi`}
-          </div>
-          <div className="an-kpi-foot">
-            {!loading && data?.opens && (
-              <Trend cur={data.opens.users} prev={data.prevOpens ? data.prevOpens.users : null} />
-            )}
-            <span>
-              {data?.opens && new Date(data.opens.counted_from) > new Date()
-                ? `Sayım ${new Date(data.opens.counted_from).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}'de başlıyor`
-                : data?.opens
-                ? `${data.prevOpens ? `${period.vs} (aynı süreyle) · ` : ""}dönem içinde her kişi bir kez sayılır${
-                    data.opens.counted_from
-                      ? ` · ${new Date(data.opens.counted_from).toLocaleDateString("tr-TR", { day: "numeric", month: "long" })}'den beri`
-                      : ""
-                  }`
-                : !loading && data ? "veri yok — supabase/analytics_app_opens.sql çalıştırılmalı" : "farklı kişi"}
-            </span>
-          </div>
-        </div>
-        {!loading && data?.opens && (
-          <div className="an-today-split">
-            <span className="an-pill">iOS {fmt(data.opens.ios)}</span>
-            <span className="an-pill">Android {fmt(data.opens.android)}</span>
-          </div>
         )}
       </div>
+
+      {/* Dönem: hazır çipler + ◀ seçili aralık ▶ (takvim açar) */}
+      {canAnalytics && (
+        <div className="an-toolbar">
+          <div className="an-presets" role="group" aria-label="Hazır dönemler">
+            {PRESETS.map((x) => (
+              <button
+                key={x.label}
+                className={"chip" + (sameSel(x.sel(), sel) ? " on" : "")}
+                onClick={() => setSel(x.sel())}
+              >
+                {x.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="an-nav-wrap">
+            <div className="an-nav">
+              <button
+                className="an-nav-step"
+                onClick={() => setSel((v) => shiftSel(v, -1))}
+                title="Önceki dönem (←)"
+                aria-label="Önceki dönem"
+              >
+                ‹
+              </button>
+              <button
+                className={"an-nav-trigger" + (pickerOpen ? " open" : "")}
+                onClick={() => setPickerOpen((o) => !o)}
+                aria-haspopup="dialog"
+                aria-expanded={pickerOpen}
+                title="Tarih ya da aralık seç"
+              >
+                <span className="an-nav-ico" aria-hidden>📅</span>
+                <span className="an-nav-txt">
+                  <b>{selected.label}</b>
+                  {selected.hint && <small>{selected.hint}</small>}
+                </span>
+                <span className="an-nav-caret" aria-hidden>▾</span>
+              </button>
+              <button
+                className="an-nav-step"
+                onClick={() => setSel((v) => shiftSel(v, 1))}
+                disabled={!canShiftNext(sel)}
+                title="Sonraki dönem (→)"
+                aria-label="Sonraki dönem"
+              >
+                ›
+              </button>
+            </div>
+            <button className="an-nav-step an-refresh" onClick={load} disabled={loading} title="Yenile" aria-label="Yenile">
+              {loading ? "…" : "↻"}
+            </button>
+            <button
+              className="an-nav-step an-refresh"
+              onClick={exportCsv}
+              disabled={loading || !data?.series?.length}
+              title={data?.range?.bucket === "hour" ? "CSV günlük kırılım için 2+ günlük dönem seç" : "Günlük kırılımı CSV indir"}
+              aria-label="CSV indir"
+            >
+              ⤓
+            </button>
+
+            {pickerOpen && (
+              <DateRangePicker
+                value={sel.unit ? { from: trKey(selected.from, "day"), to: trKey(Math.min(selected.end, Date.now()) - 1, "day") } : sel}
+                max={todayYmd()}
+                shortcuts={SHORTCUTS.map((x) => ({
+                  label: x.label,
+                  onPick: () => {
+                    setSel(x.sel());
+                    setPickerOpen(false);
+                  },
+                }))}
+                onApply={(v) => {
+                  setSel(v);
+                  setPickerOpen(false);
+                }}
+                onClose={() => setPickerOpen(false)}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 0) Uygulamaya giren — seçili dönemde farklı kişi (kişi başı bir kez) */}
+      {canAnalytics && (
+        <div className="stat-card an-today">
+          <div className="an-today-main">
+            <div className="stat-card-lbl">📱 {period.label} uygulamaya giren</div>
+            <div className="stat-card-val">
+              {busy ? "…" : !data.opens ? "—" : `${fmt(data.opens.users)}${data.opens.truncated ? "+" : ""} kişi`}
+            </div>
+            <div className="an-kpi-foot">
+              {!busy && data.opens && (
+                <Trend cur={data.opens.users} prev={data.prevOpens ? data.prevOpens.users : null} />
+              )}
+              <span>
+                {!busy && data.opens
+                  ? `${data.prevOpens ? `${period.vs} (aynı süreyle) · ` : ""}dönem içinde her kişi bir kez sayılır`
+                  : !busy
+                    ? "veri yok"
+                    : "farklı kişi"}
+              </span>
+            </div>
+          </div>
+          {!busy && data.opens && (
+            <div className="an-today-split">
+              <span className="an-pill">iOS {fmt(data.opens.ios)}</span>
+              <span className="an-pill">Android {fmt(data.opens.android)}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 1) Dört ana sayı */}
       <div className="stat-cards an-kpis">
         {kpis.map((k) => (
           <div className="stat-card" key={k.key}>
             <div className="stat-card-lbl">{k.label}</div>
-            <div className="stat-card-val">{loading || !data ? "…" : fmt(s[k.key])}</div>
+            <div className="stat-card-val">{busy ? "…" : fmt(k.value)}</div>
             <div className="an-kpi-foot">
-              {!loading && data && <Trend cur={s[k.key]} prev={p ? p[k.key] ?? 0 : null} />}
-              <span>{p ? period.vs : k.hint}</span>
+              {!busy && canAnalytics && <Trend cur={k.value} prev={k.prev} />}
+              <span>{canAnalytics && p ? period.vs : k.hint}</span>
             </div>
           </div>
         ))}
       </div>
 
-      {/* 2) Tek grafik: satış */}
-      <div className="analytics-block">
-        <div className="an-block-head">
-          <div className="block-title" style={{ margin: 0 }}>
-            {period.bucket === "hour" ? "Saat saat satış" : period.bucket === "month" ? "Ay ay satış" : "Gün gün satış"}
+      {canAnalytics && (
+        <>
+          {/* 2) Tek grafik: satış */}
+          <div className="analytics-block">
+            <div className="an-block-head">
+              <div className="block-title" style={{ margin: 0 }}>
+                {period.bucket === "hour" ? "Saat saat satış" : period.bucket === "month" ? "Ay ay satış" : "Gün gün satış"}
+              </div>
+              {peakHour && <span className="an-pill">En yoğun saat: {peakHour}</span>}
+            </div>
+            {loading ? (
+              <div className="chart-empty">Yükleniyor…</div>
+            ) : !maxBar ? (
+              <div className="chart-empty">Bu dönemde satış yok.</div>
+            ) : (
+              <div className="chart an-chart">
+                <div className="chart-bars">
+                  {bars.map((b, i) => (
+                    <div className={"chart-col" + (b.future ? " an-future" : "")} key={b.key}>
+                      <div className="chart-stack" title={`${b.title}: ${fmt(b.value)} kahve`}>
+                        <div
+                          className="chart-bar scans an-bar"
+                          style={{ height: `${(b.value / maxBar) * 100}%` }}
+                        >
+                          {/* Az sütunda değer çubuğun üstünde; kalabalıkta yalnız tooltip. */}
+                          {b.value > 0 && bars.length <= 14 && (
+                            <span className="an-bar-val">{fmt(b.value)}</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="chart-xlabel">
+                        {i % Math.ceil(bars.length / 12) === 0 ? b.label : ""}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-          {peakHour && <span className="an-pill">En yoğun saat: {peakHour}</span>}
-        </div>
-        {loading ? (
-          <div className="chart-empty">Yükleniyor…</div>
-        ) : !maxBar ? (
-          <div className="chart-empty">Bu dönemde satış yok.</div>
-        ) : (
-          <div className="chart an-chart">
-            <div className="chart-bars">
-              {bars.map((b, i) => (
-                <div className={"chart-col" + (b.future ? " an-future" : "")} key={b.key}>
-                  <div className="chart-stack" title={`${b.title}: ${fmt(b.value)} kahve`}>
-                    <div
-                      className="chart-bar scans an-bar"
-                      style={{ height: `${(b.value / maxBar) * 100}%` }}
-                    >
-                      {/* Az sütunda değer çubuğun üstünde; kalabalıkta yalnız tooltip. */}
-                      {b.value > 0 && bars.length <= 14 && (
-                        <span className="an-bar-val">{fmt(b.value)}</span>
-                      )}
+
+          {/* 3) İki liste yan yana */}
+          <div className="an-two">
+            <div className="analytics-block">
+              <div className="block-title">En sadık müşteriler</div>
+              {loading ? (
+                <div className="chart-empty">Yükleniyor…</div>
+              ) : !data?.top.length ? (
+                <div className="chart-empty">Bu dönemde okutma yok.</div>
+              ) : (
+                <div className="an-list">
+                  {data.top.map((u, i) => (
+                    <div className="an-li" key={u.id}>
+                      <span className="an-li-rank">{["🥇", "🥈", "🥉"][i] || i + 1}</span>
+                      <span className="an-li-name" title={u.member_code ? `#${u.member_code}` : undefined}>
+                        {u.name || "İsimsiz"}
+                      </span>
+                      <b className="an-li-val">{fmt(u.stamps)} kahve</b>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="analytics-block">
+              <div className="block-title">Uygulama kullanımı</div>
+              {loading ? (
+                <div className="chart-empty">Yükleniyor…</div>
+              ) : (
+                <div className="an-list">
+                  {usage.map((u) => (
+                    <div className="an-li" key={u.icon}>
+                      <span className="an-li-rank">{u.icon}</span>
+                      <span className="an-li-name">{u.label}</span>
+                      <b className="an-li-val">
+                        {fmt(u.value)} {u.unit} <Trend cur={u.value} prev={p ? u.prev ?? 0 : null} />
+                      </b>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 4) Yoğun saatler + seviye dağılımı */}
+          <div className="an-two an-gap">
+            <div className="analytics-block">
+              <div className="an-block-head">
+                <div className="block-title" style={{ margin: 0 }}>Yoğun saatler</div>
+                {peakDay && <span className="an-pill">En yoğun gün: {peakDay}</span>}
+              </div>
+              {loading ? (
+                <div className="chart-empty">Yükleniyor…</div>
+              ) : !maxHour ? (
+                <div className="chart-empty">Bu dönemde satış yok.</div>
+              ) : (
+                <div className="chart an-chart an-chart-sm">
+                  <div className="chart-bars">
+                    {hourBars.map((b) => (
+                      <div className="chart-col" key={b.key}>
+                        <div className="chart-stack" title={`${b.title}: ${fmt(b.value)} kahve`}>
+                          <div className="chart-bar scans an-bar" style={{ height: `${(b.value / maxHour) * 100}%` }} />
+                        </div>
+                        <div className="chart-xlabel">{b.label}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="analytics-block">
+              <div className="an-block-head">
+                <div className="block-title" style={{ margin: 0 }}>Seviye dağılımı</div>
+                {go("loyalty") && (
+                  <Link className="an-note-link" to="/seviyeler">
+                    Seviyeler →
+                  </Link>
+                )}
+              </div>
+              {loading ? (
+                <div className="chart-empty">Yükleniyor…</div>
+              ) : !tierRows.length ? (
+                <div className="chart-empty">Henüz aktif üye yok.</div>
+              ) : (
+                <div className="an-list">
+                  <div className="an-game an-game-head">
+                    <span />
+                    <span>Seviye · bugün</span>
+                    <span>Üye</span>
+                    <span>Pay</span>
+                  </div>
+                  {tierRows.map((t) => (
+                    <div className="an-game" key={t.key}>
+                      <span className="an-li-rank">{t.emoji}</span>
+                      <div className="an-game-main">
+                        <div className="an-game-name">
+                          {t.name}
+                          {t.hint && <span className="an-sub">{t.hint}</span>}
+                        </div>
+                        <div className="an-game-bar">
+                          <div className="an-game-fill" style={{ width: `${maxTier ? (t.users / maxTier) * 100 : 0}%` }} />
+                        </div>
+                      </div>
+                      <div className="an-game-num">
+                        <b>{fmt(t.users)}</b>
+                        <span>kişi</span>
+                      </div>
+                      <div className="an-game-num">
+                        <b>%{t.share}</b>
+                        <span>üye</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 5) Oyunlar — tur payı + oyuncu sayısı (ay bazında) */}
+          <div className="analytics-block an-games-block">
+            <div className="an-block-head">
+              <div className="block-title" style={{ margin: 0 }}>
+                Oyunlar{gameMonth ? ` · ${gameMonth}` : ""}
+              </div>
+              {go("games") && (
+                <Link className="an-note-link" to="/ayarlar?sekme=games">
+                  Kazananlar ve ödüller →
+                </Link>
+              )}
+            </div>
+            {loading ? (
+              <div className="chart-empty">Yükleniyor…</div>
+            ) : !gameRows.length ? (
+              <div className="chart-empty">Oyun verisi yok.</div>
+            ) : (
+              <div className="an-list">
+                <div className="an-game an-game-head">
+                  <span />
+                  <span>Oyun</span>
+                  <span>Tur</span>
+                  <span>Oyuncu</span>
+                </div>
+                {gameRows.map((g, i) => (
+                  <div className="an-game" key={g.key}>
+                    <span className="an-li-rank">{g.emoji}</span>
+                    <div className="an-game-main">
+                      <div className="an-game-name">
+                        {g.name}
+                        {i === 0 && g.plays > 0 && <span className="an-badge">en çok oynanan</span>}
+                      </div>
+                      <div className="an-game-bar">
+                        <div className="an-game-fill" style={{ width: `${maxPlays ? (g.plays / maxPlays) * 100 : 0}%` }} />
+                      </div>
+                    </div>
+                    <div className="an-game-num">
+                      <b>{fmt(g.plays)}</b>
+                      <span>%{g.share}</span>
+                    </div>
+                    <div className="an-game-num">
+                      <b>{fmt(g.players)}</b>
+                      <span>kişi</span>
                     </div>
                   </div>
-                  <div className="chart-xlabel">
-                    {i % Math.ceil(bars.length / 12) === 0 ? b.label : ""}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Personel — kim kaç QR okuttu, kaç yeni müşteri kazandırdı */}
-      <StaffInsights
-        data={data?.staff}
-        prev={data?.prevStaff}
-        loading={loading}
-        periodVs={period.vs}
-      />
-
-
-      {/* 3) İki liste yan yana */}
-      <div className="an-two">
-        <div className="analytics-block">
-          <div className="block-title">En sadık müşteriler</div>
-          {loading ? (
-            <div className="chart-empty">Yükleniyor…</div>
-          ) : !data?.top.length ? (
-            <div className="chart-empty">Bu dönemde okutma yok.</div>
-          ) : (
-            <div className="an-list">
-              {data.top.map((u, i) => (
-                <div className="an-li" key={u.user_id}>
-                  <span className="an-li-rank">{["🥇", "🥈", "🥉"][i] || i + 1}</span>
-                  <span className="an-li-name">{fullName(u)}</span>
-                  <b className="an-li-val">{fmt(u.scans)} kahve</b>
-                </div>
-              ))}
+          {/* 6) Günün Çarkı — dilim başına kazanılan / kullanılan kupon */}
+          <div className="analytics-block an-games-block">
+            <div className="an-block-head">
+              <div className="block-title" style={{ margin: 0 }}>Günün Çarkı</div>
+              <span className="an-head-end">
+              {data?.wheel && (
+                <span className="an-pill">
+                  {fmt(data.wheel.spins)} çevirme · {fmt(data.wheel.spinners)} kişi
+                </span>
+              )}
+              {go("wheel") && (
+                <Link className="an-note-link" to="/ayarlar?sekme=wheel">
+                  Çark ayarları →
+                </Link>
+              )}
+              </span>
             </div>
-          )}
-        </div>
+            {loading ? (
+              <div className="chart-empty">Yükleniyor…</div>
+            ) : !wheelRows.length ? (
+              <div className="chart-empty">Çark verisi yok.</div>
+            ) : (
+              <div className="an-list">
+                <div className="an-game an-game-head">
+                  <span />
+                  <span>Dilim</span>
+                  <span>Kazanılan</span>
+                  <span>Kullanılan</span>
+                </div>
+                {wheelRows.map((w, i) => (
+                  <div className="an-game" key={w.key}>
+                    <span className="an-li-rank">🎟️</span>
+                    <div className="an-game-main">
+                      <div className="an-game-name">
+                        {w.title}
+                        {i === 0 && w.won > 0 && <span className="an-badge">en çok çıkan</span>}
+                      </div>
+                      <div className="an-game-bar">
+                        <div className="an-game-fill" style={{ width: `${maxWon ? (w.won / maxWon) * 100 : 0}%` }} />
+                      </div>
+                    </div>
+                    <div className="an-game-num">
+                      <b>{fmt(w.won)}</b>
+                      <span>kupon</span>
+                    </div>
+                    <div className="an-game-num">
+                      <b>{fmt(w.used)}</b>
+                      <span>%{w.won ? Math.round((w.used / w.won) * 100) : 0}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
-        <div className="analytics-block">
-          <div className="block-title">Uygulama kullanımı</div>
-          {loading ? (
-            <div className="chart-empty">Yükleniyor…</div>
+      {/* Günün özeti ("dashboard" modülü): bugün + bekleyen işler + genel */}
+      {canDashboard && (
+        <div className="an-two an-gap">
+          <div className="analytics-block">
+            <div className="block-title">Bekleyen işler</div>
+            {busy && !dash ? (
+              <div className="chart-empty">Yükleniyor…</div>
+            ) : !dash ? (
+              <div className="chart-empty">Veri yok.</div>
+            ) : (
+              <div className="an-list">
+                <div className="an-li">
+                  <span className="an-li-rank">💬</span>
+                  <span className="an-li-name">
+                    {go("feedback") ? <Link to="/geri-bildirimler">Açık görüş &amp; öneri</Link> : "Açık görüş & öneri"}
+                  </span>
+                  <b className={"an-li-val" + (totals.open_feedback > 0 ? " an-warn" : "")}>{fmt(totals.open_feedback)}</b>
+                </div>
+                <div className="an-li">
+                  <span className="an-li-rank">☕</span>
+                  <span className="an-li-name">Kullanılmamış ücretsiz kahve</span>
+                  <b className="an-li-val">{fmt(totals.open_rewards)}</b>
+                </div>
+                <div className="an-li">
+                  <span className="an-li-rank">🎟️</span>
+                  <span className="an-li-name">
+                    {go("wheel") ? <Link to="/ayarlar?sekme=wheel">Geçerli çark kuponu</Link> : "Geçerli çark kuponu"}
+                  </span>
+                  <b className="an-li-val">{fmt(totals.active_coupons)}</b>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="analytics-block">
+            <div className="block-title">{canAnalytics ? "Genel" : "Bugün uygulamada"}</div>
+            {busy && !dash ? (
+              <div className="chart-empty">Yükleniyor…</div>
+            ) : !dash ? (
+              <div className="chart-empty">Veri yok.</div>
+            ) : canAnalytics ? (
+              <div className="an-list">
+                <div className="an-li">
+                  <span className="an-li-rank">👥</span>
+                  <span className="an-li-name">
+                    {go("customers") ? <Link to="/mudavim">Aktif üye</Link> : "Aktif üye"}
+                  </span>
+                  <b className="an-li-val">{fmt(totals.customers)} kişi</b>
+                </div>
+                <div className="an-li">
+                  <span className="an-li-rank">📣</span>
+                  <span className="an-li-name">Pazarlama izni veren</span>
+                  <b className="an-li-val">{fmt(totals.marketing_consents)} kişi</b>
+                </div>
+                <div className="an-li">
+                  <span className="an-li-rank">📱</span>
+                  <span className="an-li-name">
+                    {go("notifications") ? <Link to="/bildirim-gonder">Push alabilen cihaz</Link> : "Push alabilen cihaz"}
+                  </span>
+                  <b className="an-li-val">{fmt(totals.push_devices)}</b>
+                </div>
+              </div>
+            ) : (
+              <div className="an-list">
+                <div className="an-li">
+                  <span className="an-li-rank">🎮</span>
+                  <span className="an-li-name">Oyun oynayan</span>
+                  <b className="an-li-val">{fmt(today.game_players)} kişi</b>
+                </div>
+                <div className="an-li">
+                  <span className="an-li-rank">🎡</span>
+                  <span className="an-li-name">Çark çevirme</span>
+                  <b className="an-li-val">{fmt(today.spins)} kez</b>
+                </div>
+                <div className="an-li">
+                  <span className="an-li-rank">🏷️</span>
+                  <span className="an-li-name">Kullanılan kupon</span>
+                  <b className="an-li-val">{fmt(today.coupons_used)}</b>
+                </div>
+                <div className="an-li">
+                  <span className="an-li-rank">👥</span>
+                  <span className="an-li-name">Aktif üye</span>
+                  <b className="an-li-val">{fmt(totals.customers)} kişi</b>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Yalnız günün özeti yetkisinde: son hareketler */}
+      {canDashboard && !canAnalytics && dash?.recent && (
+        <div className="analytics-block an-games-block">
+          <div className="an-block-head">
+            <div className="block-title" style={{ margin: 0 }}>Son hareketler</div>
+            {go("activity") && (
+              <Link className="an-note-link" to="/kasa-hareketleri">
+                Tümünü gör →
+              </Link>
+            )}
+          </div>
+          {!dash.recent.length ? (
+            <div className="chart-empty">Henüz hareket yok.</div>
           ) : (
             <div className="an-list">
-              {usage.map((u) => (
-                <div className="an-li" key={u.label}>
-                  <span className="an-li-rank">{u.icon}</span>
-                  <span className="an-li-name">{u.label}</span>
+              {dash.recent.slice(0, 10).map((e) => (
+                <div className="an-li" key={e.id}>
+                  <span className="an-li-rank">{eventKind(e.kind).icon}</span>
+                  <span className="an-li-name">
+                    <b>{e.customer || "Müşteri"}</b> · {e.title}
+                  </span>
                   <b className="an-li-val">
-                    {fmt(u.value)} kişi <Trend cur={u.value} prev={p ? u.prev ?? 0 : null} />
+                    {new Date(e.created_at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" })}
                   </b>
                 </div>
               ))}
             </div>
           )}
         </div>
-      </div>
-
-      {/* Kayıtlar — iOS / Android, dönem + tüm zamanlar (components/AcquisitionInsights.jsx) */}
-      <AcquisitionInsights
-        detail={data?.acquisition}
-        loading={loading}
-        range={data?.acqRange}
-        bucket={period.bucket}
-        minCols={bars.length || 1}
-        periodVs={period.vs}
-      />
-
-      {/* 4) Oyunlar — oturum payı + oyuncu sayısı, altında seçili oyunun detayı */}
-      <div className="analytics-block an-games-block">
-        <div className="an-block-head">
-          <div className="block-title" style={{ margin: 0 }}>Oyunlar</div>
-          <Link className="an-note-link" to="/ayarlar?sekme=games">
-            Kazananlar ve ödüller →
-          </Link>
-        </div>
-        {loading ? (
-          <div className="chart-empty">Yükleniyor…</div>
-        ) : (
-          <div className="an-list">
-            <div className="an-game an-game-head">
-              <span />
-              <span>Oyun</span>
-              <span>Tur</span>
-              <span>Oyuncu</span>
-            </div>
-            {gameRows.map((g, i) => (
-              <div className="an-game" key={g.key}>
-                <span className="an-li-rank">{g.emoji}</span>
-                <div className="an-game-main">
-                  <div className="an-game-name">
-                    {g.name}
-                    {i === 0 && g.plays > 0 && <span className="an-badge">en çok oynanan</span>}
-                  </div>
-                  <div className="an-game-bar">
-                    <div
-                      className="an-game-fill"
-                      style={{ width: `${maxPlays ? (g.plays / maxPlays) * 100 : 0}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="an-game-num">
-                  <b>{fmt(g.plays)}</b>
-                  <span>%{g.share}</span>
-                </div>
-                <div className="an-game-num">
-                  <b>{fmt(g.players)}</b>
-                  <span>kişi</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        <GameInsights detail={data?.games} loading={loading} />
-      </div>
-
-      {/* 5) Blog — giriş, okunma oranı, süre, derinlik, çıkış (components/BlogInsights.jsx) */}
-      <BlogInsights detail={data?.blog} loading={loading} />
-
-      {/* AI analiz + admin onaylı kampanyalar (components/AiCampaigns.jsx) */}
-      <AiCampaigns />
+      )}
     </div>
   );
 }

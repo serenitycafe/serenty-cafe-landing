@@ -1,71 +1,53 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
-import { deleteImage, uploadImage as uploadMedia } from "../lib/media";
+import { invokeFn, errText } from "../lib/api";
+import { fetchProfileNames } from "../lib/hooks";
+import { useCan } from "../lib/panelAccess";
+import { NOTIF_TYPES } from "../lib/constants";
+import { uploadImage as uploadMedia } from "../lib/media";
 import { useToast } from "../components/Toast.jsx";
-import { GAME_OPTIONS, PUSH_TARGETS, buildLaunchUrl, parseLaunchUrl } from "../lib/pushTargets";
+import { PUSH_TARGETS, buildLaunchUrl, parseLaunchUrl } from "../lib/pushTargets";
+import "../styles/NotificationsPanel.css";
 
-// Her "Gönder" denemesinin tekil anahtarı (send-notification idempotency):
-// çift tık / ağ tekrarı aynı anahtarla gelir → sunucu ikinci kez GÖNDERMEZ.
-// Başarılı gönderimden ya da düzenleyici yeniden yüklenince yenilenir.
-const newSendKey = () =>
-  globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+// =============================================================================
+// Bildirim Gönder — Serenity
+// =============================================================================
+// Tek tablo: public.notifications. Sekmeler durumdan türetilir:
+//   Taslaklar  → status = 'draft'
+//   Planlanan  → status = 'scheduled' (pg_cron dispatch_due_notifications her dakika gönderir)
+//   Geçmiş     → status in ('sending','sent','failed','cancelled')
+// Hemen gönderim: satır taslak olarak yazılır, sonra send-notification { id }
+// (notification_publish hedef kitleyi yazar + Expo push).
+// Hedef kitle: segment jsonb (segment_user_ids) — alıcı sayısını
+// notification_segment_count(p_segment, p_type) verir.
+// Yalnız panelden oluşturulanlar listelenir (created_by dolu); sunucunun
+// kişisel bildirimleri (doğum günü, görüş yanıtı…) notify_user ile yazılır.
+// -----------------------------------------------------------------------------
 
-// Bildirim türü seçimi KALDIRILDI (uygulamadaki tür sekmeleri de yok). Panel
-// her gönderimi tek türle yapar: "announcement" — send-notification'ın
-// varsayılanı. Tür hâlâ push filtresini belirler: uygulamadaki bildirim
-// tercihlerinden "Duyurular"ı kapatanlara bu bildirimler gitmez.
-const NOTIF_TYPE = "announcement";
-const NOTIF_ICON = "📢";
-
+// Push'ta görünen uzunluklar (sunucu sınırı: başlık 120, mesaj 500).
 const MAX_TITLE = 65;
-const MAX_SUBTITLE = 60;
 const MAX_MESSAGE = 240;
 
 // Gönderim geçmişi sayfa boyutu.
 const HISTORY_PAGE_SIZE = 6;
 
-// --- Taslak + zamanlama + tekrar (bkz. supabase/bildirim_taslak_tekrar.sql) ---
+const SELECT =
+  "id, type, title, body, image_url, href, target, segment, send_push, status, scheduled_at, sent_at, expires_at, recipient_count, push_stats, created_by, created_at, updated_at";
+
 // Form TEK nesnede tutulur: taslak kaydetmek/açmak, planı düzenlemek ve
-// geçmişten kopyalamak aynı şekli okuyup yazar. Taslak payload'ı = form +
-// zamanlama seçimi (yarım kalan iş olduğu gibi geri gelsin).
+// geçmişten kopyalamak aynı şekli okuyup yazar.
 const EMPTY_FORM = {
+  type: "campaign",
   title: "",
-  subtitle: "",
   message: "",
   image: "",
-  // Küçük ikon yükleme KALDIRILDI: uygulamadaki bildirim listesi her satırda
-  // marka logosunu gösteriyor, panelden gelen ikon hiçbir yerde görünmüyordu.
   launchUrl: "",
-  saveInApp: true,
+  sendPush: true,
+  expiresLocal: "",
   segment: "all",
   segmentParams: {},
 };
-
-const EMPTY_REC = {
-  freq: "weekly",
-  time: "10:00",
-  days: [1],
-  day: 1,
-  month: 1,
-  start: "",
-  end: "never", // never | until | count
-  until: "",
-  count: 10,
-};
-const EMPTY_TIMING = { mode: "now", sendAtLocal: "", rec: EMPTY_REC };
-
-const WEEKDAYS = [
-  [1, "Pzt"],
-  [2, "Sal"],
-  [3, "Çar"],
-  [4, "Per"],
-  [5, "Cum"],
-  [6, "Cmt"],
-  [7, "Paz"],
-];
-const WEEKDAY_LABEL = Object.fromEntries(WEEKDAYS);
-// Aylık tekrarda 31 = "ayın son günü" (SQL: ayda o gün yoksa son gün).
-const LAST_DAY = 31;
+const EMPTY_TIMING = { mode: "now", sendAtLocal: "" };
 
 const TABS = [
   { key: "compose", label: "Oluştur" },
@@ -75,10 +57,55 @@ const TABS = [
 ];
 
 const STATUS_PILL = {
-  pending: { cls: "wait", label: "Bekliyor" },
-  paused: { cls: "paused", label: "Duraklatıldı" },
+  scheduled: { cls: "wait", label: "Bekliyor" },
   sending: { cls: "wait", label: "Gönderiliyor…" },
   failed: { cls: "passive", label: "Hata" },
+  cancelled: { cls: "paused", label: "İptal edildi" },
+};
+
+const TYPE_ICON = { campaign: "📢", loyalty: "🍃", game: "🎮", system: "🔔" };
+
+// --- Hedef kitle kataloğu (public.segment_user_ids ölçütleri) ---------------
+// Her seçenek segment jsonb'sine çevrilir: fixed (sabit ölçütler) + params
+// (sayı alanları). "custom" tüm ölçütleri birlikte düzenler — birden fazla
+// ölçütle kaydedilmiş bir bildirim açıldığında da o seçilir.
+const NUM_PARAMS = {
+  inactive_days: { key: "inactive_days", label: "En az kaç gündür gelmeyen", min: 1, max: 365, default: 30 },
+  active_days: { key: "active_days", label: "Son kaç günde gelen", min: 1, max: 365, default: 30 },
+  new_days: { key: "new_days", label: "Son kaç günde katılan", min: 1, max: 365, default: 7 },
+  min_stamps: { key: "min_stamps", label: "Kartında en az yaprak", min: 0, max: 50, default: 6 },
+  min_coffee: { key: "min_coffee", label: "En az toplam kahve", min: 0, max: 100000, default: 10 },
+  max_coffee: { key: "max_coffee", label: "En fazla toplam kahve", min: 0, max: 100000, default: "" },
+};
+const FLAG_PARAMS = [
+  ["has_reward", "Kullanılmamış ücretsiz kahvesi olanlar"],
+  ["birthday_month", "Doğum günü bu ay olanlar"],
+  ["marketing_only", "Yalnız pazarlama izni (ETK) verenler"],
+];
+
+const SEGMENTS = [
+  { key: "inactive", title: "Gelmeyi bırakanlar", description: "Belirli bir süredir kahve almayan (ya da hiç almamış) müşteriler.", params: [NUM_PARAMS.inactive_days] },
+  { key: "active", title: "Son günlerde gelenler", description: "Yakın zamanda en az bir kez kahve alan müşteriler.", params: [NUM_PARAMS.active_days] },
+  { key: "new", title: "Yeni katılanlar", description: "Uygulamaya son günlerde üye olanlar.", params: [NUM_PARAMS.new_days] },
+  { key: "near_reward", title: "Kartı dolmak üzere olanlar", description: "Huzur Kartında en az belirtilen sayıda yaprağı olanlar.", params: [NUM_PARAMS.min_stamps] },
+  { key: "has_reward", title: "Ücretsiz kahvesi olanlar", description: "Henüz kullanmadığı ücretsiz kahvesi bulunan müşteriler.", fixed: { has_reward: true }, params: [] },
+  { key: "birthday", title: "Bu ay doğum günü olanlar", description: "Doğum günü içinde bulunduğumuz ayda olan müşteriler.", fixed: { birthday_month: true }, params: [] },
+  { key: "tiers", title: "Seviyeye göre", description: "Seçilen seviyelerdeki müşteriler (toplam kahveye göre).", params: [], tiers: true },
+  { key: "coffee", title: "Toplam kahveye göre", description: "Toplam kahve sayısı belirtilen aralıkta olanlar (boş = sınır yok).", params: [NUM_PARAMS.min_coffee, NUM_PARAMS.max_coffee] },
+  { key: "marketing", title: "Pazarlama izni verenler", description: "Ticari ileti (ETK) izni vermiş müşteriler.", fixed: { marketing_only: true }, params: [] },
+  { key: "custom", title: "Özel (birden çok ölçüt)", description: "Ölçütler VE ile birleşir; boş bırakılan ölçüt uygulanmaz.", params: Object.values(NUM_PARAMS), tiers: true, flags: true },
+  { key: "user", title: "Belirli kişiler", description: "Aradığın müşterileri tek tek seç.", params: [] },
+];
+
+// Kayda bağlı hedeflerin seçenek sorguları (lib/pushTargets.js param.table).
+const RECORD_QUERIES = {
+  products: () => supabase.from("products").select("id, name, is_active").order("sort").limit(500),
+
+  campaigns: () => supabase.from("campaigns").select("id, title, is_active").order("sort").limit(500),
+
+  games: () => supabase.from("games").select("id, name, is_active").order("sort").limit(500),
+
+  posts: () => supabase.from("posts").select("id, title, is_active").order("sort").limit(500),
 };
 
 function fmt(ts) {
@@ -110,17 +137,7 @@ function fmtLong(ts) {
   }
 }
 
-function fmtDate(ymd) {
-  try {
-    return new Date(`${ymd}T00:00:00`).toLocaleDateString("tr-TR", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
-  } catch {
-    return ymd;
-  }
-}
+const n0 = (v) => Number(v || 0).toLocaleString("tr-TR");
 
 // ISO → <input type="datetime-local"> değeri (yerel saat).
 function toLocalInput(iso) {
@@ -130,109 +147,81 @@ function toLocalInput(iso) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+const fromLocalInput = (s) => {
+  if (!s) return null;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
 
 const snapshot = (form, timing) => JSON.stringify({ form, timing });
 
-// Paneldeki tekrar editörü → SQL kuralı (_notif_recurrence_norm doğrular).
-function buildRecurrence(rec) {
-  const r = { freq: rec.freq, time: rec.time };
-  if (rec.freq === "weekly") r.days = [...rec.days].sort((a, b) => a - b);
-  if (rec.freq === "monthly") r.day = Number(rec.day);
-  // Yıllık + "start" yalnız İçerik Takvimi'nden gelir; burada düzenlenirse korunur.
-  if (rec.freq === "yearly") Object.assign(r, { month: Number(rec.month), day: Number(rec.day) });
-  if (rec.start) r.start = rec.start;
-  if (rec.end === "until" && rec.until) r.until = rec.until;
-  if (rec.end === "count") r.count = Number(rec.count);
-  return r;
+// Form (segment + segmentParams) → notifications.target + segment jsonb.
+function buildSegment(form) {
+  if (form.segment === "all") return { target: "all", segment: {} };
+  const p = form.segmentParams || {};
+  if (form.segment === "user") return { target: "user", segment: { user_ids: p.user_ids || [] } };
+  const meta = SEGMENTS.find((s) => s.key === form.segment);
+  const out = { ...(meta?.fixed || {}) };
+  for (const prm of meta?.params || []) {
+    const v = p[prm.key];
+    if (v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v))) out[prm.key] = Math.trunc(Number(v));
+  }
+  if (meta?.tiers && p.tiers?.length) out.tiers = p.tiers;
+  if (meta?.flags) for (const [k] of FLAG_PARAMS) if (p[k]) out[k] = true;
+  return { target: "segment", segment: out };
 }
 
-function recFromRule(rule) {
-  return {
-    ...EMPTY_REC,
-    freq: rule.freq,
-    time: rule.time,
-    days: rule.days?.length ? rule.days : EMPTY_REC.days,
-    day: rule.day || 1,
-    month: rule.month || 1,
-    start: rule.start || "",
-    end: rule.until ? "until" : rule.count ? "count" : "never",
-    until: rule.until || "",
-    count: rule.count || EMPTY_REC.count,
-  };
-}
-
-function describeRecurrence(r) {
-  if (!r) return "";
-  let s;
-  if (r.freq === "daily") s = "Her gün";
-  else if (r.freq === "weekly") {
-    const days = r.days || [];
-    const has = (list) => list.length === days.length && list.every((d) => days.includes(d));
-    if (has([1, 2, 3, 4, 5, 6, 7])) s = "Her gün";
-    else if (has([1, 2, 3, 4, 5])) s = "Hafta içi her gün";
-    else if (has([6, 7])) s = "Hafta sonları";
-    else s = "Her hafta " + (days.map((d) => WEEKDAY_LABEL[d]).join(", ") || "—");
-  } else if (r.freq === "yearly") {
-    s = `Her yıl ${new Date(2024, (Number(r.month) || 1) - 1, Number(r.day) || 1).toLocaleDateString("tr-TR", { day: "numeric", month: "long" })}`;
-  } else s = Number(r.day) >= LAST_DAY ? "Her ayın son günü" : `Her ayın ${r.day}. günü`;
-  s += ` · ${r.time || "--:--"}`;
-  if (r.until) s += ` · ${fmtDate(r.until)} tarihine kadar`;
-  if (r.count) s += ` · toplam ${r.count} kez`;
-  return s;
-}
-
-// admin_notifications.segment: "all" ya da 'lapsed {"min_days":30}'.
-function parseHistorySegment(s) {
-  if (!s || s === "all") return { segment: "all", segmentParams: {} };
-  const i = s.indexOf(" ");
-  const segment = i < 0 ? s : s.slice(0, i);
-  let segmentParams = {};
-  if (i >= 0) {
-    try {
-      segmentParams = JSON.parse(s.slice(i + 1)) || {};
-    } catch {
-      /* bozuk kayıt → varsayılan parametreler */
+// notifications satırı → form.segment / segmentParams (taslak, plan, kopya).
+function segmentFromRow(target, seg = {}) {
+  if (target === "all") return { segment: "all", segmentParams: {} };
+  if (target === "user") return { segment: "user", segmentParams: { user_ids: seg.user_ids || [] } };
+  const keys = Object.keys(seg || {}).sort();
+  for (const s of SEGMENTS) {
+    if (s.key === "custom" || s.key === "user") continue;
+    const fixed = s.fixed || {};
+    const allowed = new Set([...Object.keys(fixed), ...s.params.map((x) => x.key), ...(s.tiers ? ["tiers"] : [])]);
+    const fixedOk = Object.entries(fixed).every(([k, v]) => seg[k] === v);
+    const needed = Object.keys(fixed).length + (s.tiers ? 1 : 0);
+    if (fixedOk && keys.length >= needed && keys.every((k) => allowed.has(k)) && (keys.length > 0 || s.params.length > 0)) {
+      if (s.tiers && !seg.tiers?.length) continue;
+      const segmentParams = {};
+      for (const prm of s.params) segmentParams[prm.key] = seg[prm.key] ?? "";
+      if (s.tiers) segmentParams.tiers = seg.tiers;
+      return { segment: s.key, segmentParams };
     }
   }
-  return { segment, segmentParams };
+  const segmentParams = { ...seg };
+  for (const prm of Object.values(NUM_PARAMS)) if (segmentParams[prm.key] === undefined) segmentParams[prm.key] = "";
+  return { segment: "custom", segmentParams };
 }
 
-// Kayıtlı payload'ı (taslak/plan) güvenle forma çevirir.
-function formFromPayload(p = {}) {
+function formFromRow(n) {
   return {
     ...EMPTY_FORM,
-    title: String(p.title || "").slice(0, MAX_TITLE),
-    subtitle: String(p.subtitle || "").slice(0, MAX_SUBTITLE),
-    message: String(p.message || "").slice(0, MAX_MESSAGE),
-    image: p.image || "",
-    launchUrl: p.launchUrl || "",
-    saveInApp: p.saveInApp !== false,
-    segment: p.segment || "all",
-    segmentParams: p.segmentParams && typeof p.segmentParams === "object" ? p.segmentParams : {},
-    // İçerik Takvimi'nde yazılan İngilizce metin — bu sayfada düzenlenmez ama
-    // plan burada güncellenirse kaybolmasın.
-    ...(p.title_en && p.message_en ? { title_en: p.title_en, message_en: p.message_en } : {}),
+    type: NOTIF_TYPES[n.type] ? n.type : "campaign",
+    title: String(n.title || "").slice(0, MAX_TITLE),
+    message: String(n.body || "").slice(0, MAX_MESSAGE),
+    image: n.image_url || "",
+    launchUrl: n.href || "",
+    sendPush: n.send_push !== false,
+    expiresLocal: n.expires_at && new Date(n.expires_at) > new Date() ? toLocalInput(n.expires_at) : "",
+    ...segmentFromRow(n.target, n.segment),
   };
 }
 
-function timingFromDraft(t) {
-  if (!t || typeof t !== "object") return EMPTY_TIMING;
-  return {
-    mode: ["now", "later", "repeat"].includes(t.mode) ? t.mode : "now",
-    sendAtLocal: t.sendAtLocal || "",
-    rec: { ...EMPTY_REC, ...(t.rec || {}) },
-  };
-}
-
-function timingLabel(t) {
-  if (!t) return "";
-  if (t.mode === "later" && t.sendAtLocal) return `⏰ ${fmt(t.sendAtLocal)}`;
-  if (t.mode === "repeat" && t.rec) return `🔁 ${describeRecurrence(buildRecurrence(t.rec))}`;
-  return "";
+function segDefaults(key) {
+  const meta = SEGMENTS.find((c) => c.key === key);
+  const d = {};
+  // Özel segmentte ölçütler boş başlar (hepsi VE ile birleşir).
+  for (const prm of meta?.params || []) d[prm.key] = key === "custom" ? "" : prm.default;
+  if (meta?.tiers) d.tiers = [];
+  if (key === "user") d.user_ids = [];
+  return d;
 }
 
 export default function NotificationsPanel() {
   const toast = useToast();
+  const canEdit = useCan("notifications", true);
 
   const [tab, setTab] = useState("compose");
   const [form, setForm] = useState(EMPTY_FORM);
@@ -254,40 +243,17 @@ export default function NotificationsPanel() {
   const [scheduled, setScheduled] = useState([]);
   const [loadingScheduled, setLoadingScheduled] = useState(true);
 
-  // --- Hedef kitle (bkz. supabase/bildirim_hedefli_zamanli.sql) ---
-  // Segment kataloğu AI kampanyalarıyla ortak (campaign_segment_catalog):
-  // hiç gelmeyenler, gelmeyi bırakanlar, kartı dolmak üzere olanlar… "all" =
-  // eski davranış (tüm aboneler).
-  const [catalog, setCatalog] = useState([]);
-  const [audience, setAudience] = useState(null); // kişi sayısı | null (hesaplanıyor) | -1 (hata)
-  // Tekrar kuralının önümüzdeki gönderimleri (SQL hesaplar).
-  const [preview, setPreview] = useState(null); // { runs, error } | null (hesaplanıyor)
+  // Seviyeler (segment: tiers) ve alıcı sayısı.
+  const [tiers, setTiers] = useState([]);
+  const [audience, setAudience] = useState(null); // { users, push_reachable } | null (hesaplanıyor) | -1 (hata)
+  // Başlıktaki özet: tüm müşteriler / push alabilen.
+  const [reach, setReach] = useState(null);
 
   const imageInputRef = useRef(null);
-  const sendKeyRef = useRef(newSendKey());
-  // Hedef ekran seçici (launchUrl'ü üretir). Ek bilgi geçersizken gönderim kapalı.
+  // Hedef ekran seçici (href'i üretir). Ek bilgi geçersizken gönderim kapalı.
   const [target, setTarget] = useState({ key: "detail", param: "" });
   const [targetError, setTargetError] = useState(null);
-  const [testing, setTesting] = useState(false);
-  // Deneme alıcısı: boş = panele giriş yapan hesap. Test telefonunda uygulamaya
-  // başka hesapla girilmişse o e-posta yazılır (tarayıcıda hatırlanır).
-  const [testEmail, setTestEmail] = useState(() => {
-    try {
-      return localStorage.getItem("notif_test_email") || "";
-    } catch {
-      return "";
-    }
-  });
-  const saveTestEmail = (v) => {
-    setTestEmail(v);
-    try {
-      localStorage.setItem("notif_test_email", v.trim());
-    } catch {
-      /* yut */
-    }
-  };
-  // Geçiş takibi: yeni (Expo) sürümde push alabilen cihaz / kişi.
-  const [tokenSummary, setTokenSummary] = useState(null);
+  const [records, setRecords] = useState({}); // tablo → [{ id, label }]
 
   function pickTarget(key, param = "") {
     setTarget({ key, param });
@@ -296,15 +262,39 @@ export default function NotificationsPanel() {
     setForm((f) => ({ ...f, launchUrl: r.url || "" }));
   }
 
+  // Kayda bağlı hedeflerin (ürün / kampanya / oyun / yazı) seçenekleri.
+  const targetMeta = PUSH_TARGETS.find((t) => t.key === target.key);
+  const recTable = targetMeta?.param?.kind === "record" ? targetMeta.param.table : null;
   useEffect(() => {
-    supabase.rpc("admin_push_token_summary").then(({ data, error }) => {
-      if (error) console.error(error);
-      else setTokenSummary(data);
-    });
+    if (!recTable || records[recTable]) return;
+    const meta = PUSH_TARGETS.find((t) => t.param?.table === recTable).param;
+    RECORD_QUERIES[recTable]()
+      .then(({ data, error }) => {
+        if (error) console.error(error);
+        setRecords((r) => ({
+          ...r,
+          [recTable]: (data || []).map((x) => ({ id: x.id, label: x[meta.labelField] + (x.is_active ? "" : " (pasif)") })),
+        }));
+      });
+  }, [recTable, records]);
+
+  useEffect(() => {
+    supabase
+      .rpc("notification_segment_count", { p_segment: {}, p_type: "system" })
+      .then(({ data, error }) => {
+        if (error) console.error(error);
+        else setReach(data);
+      });
+    supabase
+      .from("tiers")
+      .select("id, name, min_coffee")
+      .eq("is_active", true)
+      .order("min_coffee")
+      .then(({ data }) => setTiers(data || []));
   }, []);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
-  const setRec = (fn) => setTiming((t) => ({ ...t, rec: fn(t.rec) }));
+  const setParam = (k, v) => setForm((f) => ({ ...f, segmentParams: { ...f.segmentParams, [k]: v } }));
 
   const dirty = useMemo(() => snapshot(form, timing) !== baseline, [form, timing, baseline]);
   const editingSchedule = editing?.kind === "schedule";
@@ -322,13 +312,13 @@ export default function NotificationsPanel() {
   }, [dirty]);
 
   // --- Gönderim geçmişi ---
-  // Okunma sayısı admin_notifications'ta tutulmaz (gönderim anında donar) —
-  // notifications satırlarındaki is_read canlı sayılır. admin_notification_stats
-  // RPC'si gönderim başına okunan/toplam değerini tek çağrıda döndürür.
+  // Okunma sayısı notification_reads'ten canlı sayılır (notification_stats).
   const loadHistory = useCallback(async () => {
     const { data, error } = await supabase
-      .from("admin_notifications")
-      .select("*")
+      .from("notifications")
+      .select(SELECT)
+      .in("status", ["sending", "sent", "failed", "cancelled"])
+      .not("created_by", "is", null)
       .order("created_at", { ascending: false })
       .limit(20);
     if (error) {
@@ -336,49 +326,23 @@ export default function NotificationsPanel() {
       setLoadingHistory(false);
       return;
     }
-
     const rows = data || [];
-    const ids = rows.map((r) => r.id);
-
-    let statsById = {};
-    let pushById = {};
-    const campIds = rows.map((r) => r.push_campaign_id).filter(Boolean);
-    if (campIds.length) {
-      const { data: ps, error: psErr } = await supabase.rpc("admin_push_campaign_stats", { p_ids: campIds });
-      if (psErr) console.error(psErr);
-      else pushById = Object.fromEntries((ps || []).map((x) => [x.id, x]));
-    }
-    if (ids.length) {
-      const { data: stats, error: statsErr } = await supabase.rpc(
-        "admin_notification_stats",
-        { p_ids: ids }
-      );
+    const sentIds = rows.filter((r) => r.status !== "cancelled").map((r) => r.id);
+    let reads = {};
+    if (sentIds.length) {
+      const { data: stats, error: statsErr } = await supabase.rpc("notification_stats", { p_ids: sentIds });
       if (statsErr) console.error(statsErr);
-      else
-        statsById = Object.fromEntries(
-          (stats || []).map((s) => [s.broadcast_id, s])
-        );
+      else {
+        reads = Object.fromEntries(sentIds.map((id) => [id, 0]));
+        for (const s of stats || []) reads[s.notification_id] = Number(s.reads) || 0;
+      }
     }
-
-    setHistory(
-      rows.map((r) => {
-        const s = statsById[r.id];
-        return {
-          ...r,
-          // Expo kuyruğu: { status, targeted, sent, failed, invalid, legacy_users… } | undefined (eski kayıt)
-          push: r.push_campaign_id ? pushById[r.push_campaign_id] : undefined,
-          // Bağ kurulmamış eski kayıtlarda istatistik yok → null (UI gizler).
-          read_count: s ? Number(s.read_count) : null,
-          // Canlı toplam varsa onu kullan; yoksa gönderim anındaki sayıya düş.
-          inapp_total: s ? Number(s.total_count) : r.in_app_count || 0,
-        };
-      })
-    );
+    setHistory(rows.map((r) => ({ ...r, read_count: reads[r.id] ?? null })));
     setLoadingHistory(false);
   }, []);
 
-  // Partiler hâlinde giden gönderim varken geçmiş 10 sn'de bir tazelenir.
-  const pushInFlight = history.some((h) => ["queued", "sending"].includes(h.push?.status));
+  // Gönderimi süren kayıt varken geçmiş 10 sn'de bir tazelenir.
+  const pushInFlight = history.some((h) => h.status === "sending");
   useEffect(() => {
     if (!pushInFlight) return undefined;
     const t = setInterval(loadHistory, 10_000);
@@ -387,10 +351,10 @@ export default function NotificationsPanel() {
 
   const loadScheduled = useCallback(async () => {
     const { data, error } = await supabase
-      .from("scheduled_notifications")
-      .select("*")
-      .in("status", ["pending", "paused", "sending", "failed"])
-      .order("send_at", { ascending: true })
+      .from("notifications")
+      .select(SELECT)
+      .eq("status", "scheduled")
+      .order("scheduled_at", { ascending: true })
       .limit(50);
     if (error) console.error(error);
     else setScheduled(data || []);
@@ -399,8 +363,10 @@ export default function NotificationsPanel() {
 
   const loadDrafts = useCallback(async () => {
     const { data, error } = await supabase
-      .from("notification_drafts")
-      .select("id, payload, created_at, updated_at")
+      .from("notifications")
+      .select(SELECT)
+      .eq("status", "draft")
+      .not("created_by", "is", null)
       .order("updated_at", { ascending: false })
       .limit(100);
     if (error) console.error(error);
@@ -409,7 +375,6 @@ export default function NotificationsPanel() {
   }, []);
 
   useEffect(() => {
-    supabase.rpc("campaign_segment_catalog").then(({ data }) => setCatalog(Array.isArray(data) ? data : []));
     loadHistory();
     loadScheduled();
     loadDrafts();
@@ -423,61 +388,38 @@ export default function NotificationsPanel() {
     else if (tab === "history") loadHistory();
   }, [tab, loadScheduled, loadDrafts, loadHistory]);
 
-  const segMeta = catalog.find((c) => c.key === form.segment) || null;
-  const segLabel = (key) =>
-    !key || key === "all" ? "Tüm aboneler" : catalog.find((c) => c.key === key)?.title || key;
+  const segMeta = SEGMENTS.find((c) => c.key === form.segment) || null;
+  const segLabel = (n) => {
+    if (!n || n.target === "all") return "Tüm müşteriler";
+    if (n.target === "user") return `${(n.segment?.user_ids || []).length} kişi`;
+    const key = segmentFromRow(n.target, n.segment).segment;
+    return SEGMENTS.find((c) => c.key === key)?.title || "Segment";
+  };
 
-  // Seçilen segment için alıcı sayısı — "Duyurular" tercihini kapatanlar hariç.
-  const segParamsKey = JSON.stringify(form.segmentParams);
+  // Seçilen kitle için alıcı sayısı — türün bildirim tercihini kapatanlar ve
+  // kampanyada pazarlama izni olmayanlar push sayısına girmez.
+  const built = buildSegment(form);
+  const segKey = JSON.stringify([built.target, built.segment, form.type]);
   useEffect(() => {
-    if (form.segment === "all") {
-      setAudience(null);
+    const [tgt, seg, type] = JSON.parse(segKey);
+    if (tgt === "user" && !(seg.user_ids || []).length) {
+      setAudience({ users: 0, push_reachable: 0 });
       return undefined;
     }
     let cancelled = false;
     setAudience(null);
     const t = setTimeout(async () => {
-      const { data, error } = await supabase.rpc("notification_segment_count", {
-        p_segment: form.segment,
-        p_params: JSON.parse(segParamsKey),
-        p_pref: NOTIF_TYPE,
-      });
-      if (!cancelled) setAudience(error ? -1 : Number(data) || 0);
+      const { data, error } = await supabase.rpc("notification_segment_count", { p_segment: seg, p_type: type });
+      if (!cancelled) setAudience(error ? -1 : data || { users: 0, push_reachable: 0 });
     }, 350);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [form.segment, segParamsKey]);
-
-  // Tekrar önizlemesi — kuralı SQL doğrular ve sonraki gönderimleri döndürür
-  // (cron da aynı fonksiyonu kullanıyor: panelde görülen = gerçekleşecek olan).
-  const recKey = JSON.stringify(timing.rec);
-  useEffect(() => {
-    if (timing.mode !== "repeat") {
-      setPreview(null);
-      return undefined;
-    }
-    let cancelled = false;
-    setPreview(null);
-    const t = setTimeout(async () => {
-      const { data, error } = await supabase.rpc("notification_preview_runs", {
-        p_recurrence: buildRecurrence(JSON.parse(recKey)),
-        p_n: 4,
-      });
-      if (!cancelled) setPreview(error ? { runs: [], error: error.message } : { runs: data || [], error: null });
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [timing.mode, recKey]);
+  }, [segKey]);
 
   function pickSegment(key) {
-    const meta = catalog.find((c) => c.key === key);
-    const defaults = {};
-    for (const prm of meta?.params || []) defaults[prm.key] = prm.default;
-    setForm((f) => ({ ...f, segment: key, segmentParams: defaults }));
+    setForm((f) => ({ ...f, segment: key, segmentParams: segDefaults(key) }));
   }
 
   // --- Düzenleyiciye yükleme ------------------------------------------------
@@ -493,7 +435,6 @@ export default function NotificationsPanel() {
     setEditing(nextEditing);
     setTarget(parseLaunchUrl(nextForm.launchUrl));
     setTargetError(null);
-    sendKeyRef.current = newSendKey();
     setBaseline(asNew ? snapshot(EMPTY_FORM, EMPTY_TIMING) : snapshot(nextForm, nextTiming));
     setTab("compose");
     return true;
@@ -502,6 +443,8 @@ export default function NotificationsPanel() {
   const resetComposer = (opts) => loadIntoComposer(EMPTY_FORM, EMPTY_TIMING, null, opts);
 
   // --- Görsel yükleme (Cloudflare R2 — lib/media.js) ---
+  // Değiştirilen/kaldırılan görsel hemen silinmez: geçmişteki kopyalar aynı
+  // adresi kullanabilir. Kullanılmayanları aylık R2 bakımı (run_media_gc) temizler.
   async function upload(kind, file) {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
@@ -514,67 +457,91 @@ export default function NotificationsPanel() {
     }
     setUploading(kind);
     try {
-      // R2'ye yükle — JPEG: iOS push ekleri (ios_attachments) WebP'yi
-      // garanti etmiyor (kasa-web/src/lib/media.js).
-      const url = await uploadMedia(file, "notifications", { format: "jpeg" });
-
-      if (kind === "image") {
-        // Değiştirilen görsel R2'den bırakılır. Taslakta/planda/geçmişte hâlâ
-        // kullanılıyorsa sunucu dokunmaz (media-upload "release" DB'yi tarar).
-        if (form.image) deleteImage(form.image);
-        set("image")(url);
-      }
+      const url = await uploadMedia(file, "notifications", { id: editing?.id || "yeni" });
+      if (kind === "image") set("image")(url);
       toast.success("Görsel yüklendi");
     } catch (e) {
       console.error(e);
-      toast.error("Görsel yüklenemedi: " + e.message);
+      toast.error("Görsel yüklenemedi: " + errText(e));
     } finally {
       setUploading(null);
     }
   }
 
+  // --- Kayıt (taslak / plan / gönderim öncesi) -------------------------------
+  // id verilirse günceller; yalnız taslak/plan durumundaki satır güncellenir
+  // (bu arada cron göndermişse 0 satır → hata).
+  async function persist(id, status, scheduledAt) {
+    const { target: tgt, segment } = buildSegment(form);
+    const values = {
+      type: form.type,
+      title: form.title.trim(),
+      body: form.message.trim(),
+      image_url: form.image || null,
+      href: form.launchUrl.trim() || null,
+      target: tgt,
+      segment,
+      send_push: !!form.sendPush,
+      expires_at: fromLocalInput(form.expiresLocal),
+      status,
+      scheduled_at: scheduledAt,
+    };
+    if (id) {
+      const { data, error } = await supabase
+        .from("notifications")
+        .update(values)
+        .eq("id", id)
+        .in("status", ["draft", "scheduled"])
+        .select("id")
+        .maybeSingle();
+      if (error) throw error;
+      if (data) return data.id;
+      if (status === "scheduled" && editingSchedule) throw new Error("Plan bu arada gönderilmiş ya da iptal edilmiş.");
+    }
+    const { data: auth } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from("notifications")
+      .insert({ ...values, created_by: auth.user?.id || null })
+      .select("id")
+      .single();
+    if (error) throw error;
+    return data.id;
+  }
+
+  function checkContent() {
+    if (!form.title.trim() || !form.message.trim()) return "Başlık ve mesaj zorunludur.";
+    if (form.expiresLocal) {
+      const exp = new Date(form.expiresLocal);
+      if (Number.isNaN(exp.getTime()) || exp <= new Date()) return "Bitiş zamanı gelecekte olmalı.";
+    }
+    if (form.segment === "user" && !(form.segmentParams.user_ids || []).length) return "En az bir kişi seç.";
+    return null;
+  }
+
   // --- Taslaklar -------------------------------------------------------------
   const saveDraft = useCallback(async () => {
-    if (editingSchedule || savingDraft || sending) return;
-    if (!form.title.trim() && !form.message.trim() && !form.image) {
-      toast.error("Boş taslak kaydedilemez — en azından bir başlık ya da mesaj yaz.");
+    if (editingSchedule || savingDraft || sending || !canEdit) return;
+    // Sunucu taslakta da başlık ve mesajı zorunlu tutar (notifications CHECK).
+    if (!form.title.trim() || !form.message.trim()) {
+      toast.error("Taslak kaydetmek için başlık ve mesaj yaz.");
       return;
     }
     setSavingDraft(true);
     try {
-      const payload = { ...form, timing };
-      let id = editingDraft ? editing.id : null;
-      if (id) {
-        const { data, error } = await supabase
-          .from("notification_drafts")
-          .update({ payload })
-          .eq("id", id)
-          .select("id")
-          .maybeSingle();
-        if (error) throw error;
-        // Başka biri bu sırada silmiş/göndermiş → yeni taslak olarak sakla.
-        if (!data) id = null;
-      }
-      if (!id) {
-        const { data, error } = await supabase
-          .from("notification_drafts")
-          .insert({ payload })
-          .select("id")
-          .single();
-        if (error) throw error;
-        id = data.id;
-      }
+      const sendAt = timing.mode === "later" ? fromLocalInput(timing.sendAtLocal) : null;
+      const id = await persist(editingDraft ? editing.id : null, "draft", sendAt);
       setEditing({ kind: "draft", id });
       setBaseline(snapshot(form, timing));
       toast.success("Taslak kaydedildi");
       loadDrafts();
     } catch (e) {
       console.error(e);
-      toast.error("Taslak kaydedilemedi: " + e.message);
+      toast.error("Taslak kaydedilemedi: " + errText(e));
     } finally {
       setSavingDraft(false);
     }
-  }, [editing, editingDraft, editingSchedule, form, timing, savingDraft, sending, toast, loadDrafts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, editingDraft, editingSchedule, form, timing, savingDraft, sending, canEdit, toast, loadDrafts]);
 
   // ⌘S / Ctrl+S → taslağı kaydet (yalnızca Oluştur sekmesinde).
   const saveDraftRef = useRef(saveDraft);
@@ -592,12 +559,30 @@ export default function NotificationsPanel() {
   }, [tab]);
 
   function openDraft(d) {
-    loadIntoComposer(formFromPayload(d.payload), timingFromDraft(d.payload?.timing), { kind: "draft", id: d.id });
+    loadIntoComposer(
+      formFromRow(d),
+      d.scheduled_at ? { mode: "later", sendAtLocal: toLocalInput(d.scheduled_at) } : EMPTY_TIMING,
+      { kind: "draft", id: d.id }
+    );
   }
 
   async function duplicateDraft(d) {
-    const { error } = await supabase.from("notification_drafts").insert({ payload: d.payload });
-    if (error) toast.error("Kopyalanamadı: " + error.message);
+    const { data: auth } = await supabase.auth.getUser();
+    const { error } = await supabase.from("notifications").insert({
+      type: d.type,
+      title: d.title,
+      body: d.body,
+      image_url: d.image_url,
+      href: d.href,
+      target: d.target,
+      segment: d.segment,
+      send_push: d.send_push,
+      expires_at: d.expires_at,
+      scheduled_at: d.scheduled_at,
+      status: "draft",
+      created_by: auth.user?.id || null,
+    });
+    if (error) toast.error("Kopyalanamadı: " + errText(error));
     else {
       toast.success("Taslak kopyalandı");
       loadDrafts();
@@ -605,10 +590,10 @@ export default function NotificationsPanel() {
   }
 
   async function deleteDraft(d) {
-    if (!window.confirm(`"${d.payload?.title || "Başlıksız"}" taslağı silinsin mi?`)) return;
-    const { error } = await supabase.from("notification_drafts").delete().eq("id", d.id);
+    if (!window.confirm(`"${d.title || "Başlıksız"}" taslağı silinsin mi?`)) return;
+    const { error } = await supabase.from("notifications").delete().eq("id", d.id).eq("status", "draft");
     if (error) {
-      toast.error("Silinemedi: " + error.message);
+      toast.error("Silinemedi: " + errText(error));
       return;
     }
     toast.success("Taslak silindi");
@@ -623,105 +608,59 @@ export default function NotificationsPanel() {
   // --- Planlar ---------------------------------------------------------------
   function openSchedule(r) {
     loadIntoComposer(
-      formFromPayload(r.payload),
-      r.recurrence
-        ? { mode: "repeat", sendAtLocal: "", rec: recFromRule(r.recurrence) }
-        : { mode: "later", sendAtLocal: toLocalInput(r.send_at), rec: EMPTY_REC },
+      formFromRow(r),
+      { mode: "later", sendAtLocal: toLocalInput(r.scheduled_at) },
       { kind: "schedule", id: r.id, status: r.status }
     );
   }
 
-  // Duraklat / sürdür / iptal — RLS + trigger korur (bkz. SQL). Sürdürünce
-  // sonraki gönderim ŞİMDİDEN hesaplanır; kaçırılan turlar gönderilmez.
-  async function setScheduleStatus(r, status) {
-    if (status === "cancelled") {
-      const what = r.recurrence ? "tekrarlayan plan sonlandırılsın" : "zamanlanmış bildirim iptal edilsin";
-      if (!window.confirm(`"${r.payload?.title}" ${what} mi?`)) return;
-    }
-    const { error } = await supabase
-      .from("scheduled_notifications")
-      .update({ status })
+  async function cancelSchedule(r) {
+    if (!window.confirm(`"${r.title}" zamanlanmış bildirim iptal edilsin mi?`)) return;
+    const { data, error } = await supabase
+      .from("notifications")
+      .update({ status: "cancelled" })
       .eq("id", r.id)
-      .in("status", ["pending", "paused", "failed"]);
-    if (error) {
-      toast.error("İşlem yapılamadı: " + error.message);
+      .eq("status", "scheduled")
+      .select("id");
+    if (error || !data?.length) {
+      toast.error("İşlem yapılamadı: " + (error ? errText(error) : "bildirim bu arada gönderilmiş."));
+      loadScheduled();
       return;
     }
-    toast.success(
-      status === "paused" ? "Plan duraklatıldı" : status === "pending" ? "Plan sürdürülüyor" : "Plan iptal edildi"
-    );
-    if (editingSchedule && editing.id === r.id) {
-      if (status === "cancelled") resetComposer({ force: true });
-      else setEditing((e) => ({ ...e, status }));
-    }
+    toast.success("Plan iptal edildi");
+    if (editingSchedule && editing.id === r.id) resetComposer({ force: true });
     loadScheduled();
   }
 
   // --- Geçmişten kopyala -----------------------------------------------------
-  // ⚠️ İKİ İNCE NOKTA:
-  //  • DB kolonu `launch_url`, Edge Function gövdesi ise `launchUrl` — isim
-  //    dönüşümü burada yapılır, yoksa bağlantı sessizce kaybolurdu.
-  //  • `save_in_app` diye bir kolon YOK; o gönderimde uygulama içi satır
-  //    yazılıp yazılmadığını `in_app_count > 0` ile çıkarıyoruz.
-  // Eskiden bir "Tekrar gönder" modalı vardı; kopya artık düzenleyiciye
-  // yükleniyor — böylece taslak olarak saklanabiliyor, zamanlanabiliyor ve
-  // gönderim yine onay adımından geçiyor.
+  // Kopya doğrudan göndermez; düzenleyiciye yüklenir — taslak olarak
+  // saklanabilir, zamanlanabilir ve gönderim yine onay adımından geçer.
   function copyFromHistory(h) {
-    const seg = parseHistorySegment(h.segment);
-    const known = seg.segment === "all" || catalog.some((c) => c.key === seg.segment);
-    const ok = loadIntoComposer(
-      {
-        ...EMPTY_FORM,
-        title: (h.title || "").slice(0, MAX_TITLE),
-        subtitle: (h.subtitle || "").slice(0, MAX_SUBTITLE),
-        message: (h.message || "").slice(0, MAX_MESSAGE),
-        image: h.image || "",
-        launchUrl: h.launch_url || "",
-        saveInApp: Number(h.in_app_count || 0) > 0,
-        ...(known ? seg : {}),
-      },
-      EMPTY_TIMING,
-      null,
-      { asNew: true }
-    );
+    const ok = loadIntoComposer(formFromRow(h), EMPTY_TIMING, null, { asNew: true });
     if (ok) toast.success("Bildirim düzenleyiciye kopyalandı");
   }
 
-  // --- Gönder / zamanla / tekrarla / planı güncelle --------------------------
-  // Hepsi TEK yoldan geçer (send-notification): iki ayrı invoke kopyası
-  // tutmak, birinde yapılan düzeltmenin diğerine yansımaması demekti.
-  async function invokeSend(body) {
-    const { data, error } = await supabase.functions.invoke("send-notification", { body });
-    if (error) {
-      // FunctionsHttpError: gövdedeki asıl mesajı göster.
-      let msg = error.message || "Gönderim başarısız";
-      let duplicate = false;
-      try {
-        const j = await error.context?.json?.();
-        if (j?.error) msg = j.error;
-        duplicate = j?.duplicate === true;
-      } catch {
-        /* gövde JSON değil */
-      }
-      throw Object.assign(new Error(msg), { duplicate });
+  // Başarısız gönderimi aynı hedef kitleyle yeniden dene (notification_publish
+  // 'failed' durumunu kabul eder).
+  async function resend(h) {
+    if (!window.confirm(`"${h.title}" hedef kitleye yeniden gönderilsin mi?`)) return;
+    try {
+      const r = await invokeFn("send-notification", { id: h.id }, { invalid_status: "Bu bildirim zaten gönderilmiş ya da iptal edilmiş." });
+      toast.success(`Gönderildi! ${n0(r.recipients)} kişi · ${n0(r.push?.sent)} cihaza anlık bildirim.`);
+    } catch (e) {
+      toast.error("Bildirim gönderilemedi: " + errText(e));
     }
-    if (data?.error) throw new Error(typeof data.error === "string" ? data.error : "Gönderim başarısız");
-    return data;
+    loadHistory();
   }
 
-  const recurrence = timing.mode === "repeat" ? buildRecurrence(timing.rec) : null;
+  // --- Gönder / zamanla / planı güncelle -------------------------------------
   const canSubmit =
-    form.title.trim() &&
-    form.message.trim() &&
-    !targetError &&
-    !sending &&
-    !testing &&
-    !savingDraft &&
-    !(timing.mode === "repeat" && (!preview || preview.error || preview.runs.length === 0));
+    canEdit && form.title.trim() && form.message.trim() && !targetError && !sending && !savingDraft;
 
   async function submit() {
-    if (!form.title.trim() || !form.message.trim()) {
-      toast.error("Başlık ve mesaj zorunludur.");
+    const err = checkContent();
+    if (err) {
+      toast.error(err);
       return;
     }
     let sendAt = null;
@@ -737,124 +676,58 @@ export default function NotificationsPanel() {
       }
       sendAt = d.toISOString();
     }
-    if (timing.mode === "repeat" && (!preview || preview.error || !preview.runs.length)) {
-      toast.error(preview?.error || "Tekrar kuralını kontrol et.");
-      return;
-    }
-    if (timing.mode === "now" && form.segment !== "all" && audience === 0) {
-      toast.error("Bu segmentte şu an bildirim alacak kimse yok.");
+    const users = audience && audience !== -1 ? audience.users : null;
+    if (timing.mode === "now" && form.segment !== "all" && users === 0) {
+      toast.error("Bu hedef kitlede şu an bildirim alacak kimse yok.");
       return;
     }
 
     const who =
       form.segment !== "all"
-        ? `"${segMeta?.title || form.segment}" segmentindeki ${
-            timing.mode === "now" ? `${audience ?? "?"} kişiye` : "kişilere"
-          }`
-        : "TÜM kullanıcılara";
-    const inApp = form.saveInApp ? " ve uygulama içi bildirimlerine de eklenecek" : "";
+        ? `"${segMeta?.title || form.segment}" hedef kitlesindeki ${timing.mode === "now" ? `${users ?? "?"} kişiye` : "kişilere"}`
+        : "TÜM müşterilere";
+    const push = form.sendPush
+      ? timing.mode === "now" && audience && audience !== -1
+        ? ` (${audience.push_reachable} cihaza anlık bildirim)`
+        : " (anlık bildirimle)"
+      : " (yalnız uygulama içi)";
     const question =
       timing.mode === "now"
-        ? `Bu bildirim ŞİMDİ ${who} gönderilecek${inApp}.`
-        : timing.mode === "later"
-          ? `Bu bildirim ${fmt(sendAt)} tarihinde ${who} gönderilecek${inApp}.`
-          : `Bu bildirim ${describeRecurrence(recurrence)} düzeninde ${who} gönderilecek${inApp}.\nİlk gönderim: ${fmtLong(preview.runs[0])}` +
-            (form.segment !== "all" ? "\nKitle her gönderimde yeniden hesaplanır." : "");
+        ? `Bu bildirim ŞİMDİ ${who} gönderilecek${push}. Gönderim geri alınamaz.`
+        : `Bu bildirim ${fmt(sendAt)} tarihinde ${who} gönderilecek${push}.` +
+          (form.segment !== "all" ? "\nKitle gönderim anında yeniden hesaplanır." : "");
     if (!window.confirm(`${editingSchedule ? "Plan güncellenecek.\n" : ""}${question}\n\nDevam edilsin mi?`)) return;
 
     setSending(true);
     try {
-      const data = await invokeSend({
-        type: NOTIF_TYPE,
-        title: form.title.trim(),
-        subtitle: form.subtitle.trim() || undefined,
-        message: form.message.trim(),
-        image: form.image || undefined,
-        launchUrl: form.launchUrl.trim() || undefined,
-        saveInApp: form.saveInApp,
-        segment: form.segment,
-        segmentParams: form.segment !== "all" ? form.segmentParams : undefined,
-        title_en: form.title_en || undefined,
-        message_en: form.message_en || undefined,
-        sendAt: sendAt || undefined,
-        recurrence: recurrence || undefined,
-        scheduleId: editingSchedule ? editing.id : undefined,
-        // Başarılıysa sunucu taslağı siler.
-        draftId: editingDraft ? editing.id : undefined,
-        idempotencyKey: timing.mode === "now" ? sendKeyRef.current : undefined,
-      });
-
-      if (data.scheduled) {
-        toast.success(
-          editingSchedule
-            ? data.status === "paused"
-              ? "Plan güncellendi (duraklatılmış durumda)"
-              : `Plan güncellendi · sonraki gönderim ${fmt(data.send_at)}`
-            : recurrence
-              ? `Tekrar başladı · ilk gönderim ${fmt(data.send_at)}`
-              : `Zamanlandı: ${fmt(data.send_at)}`
-        );
+      if (timing.mode === "later") {
+        await persist(editing?.id || null, "scheduled", sendAt);
+        toast.success(editingSchedule ? `Plan güncellendi · gönderim ${fmt(sendAt)}` : `Zamanlandı: ${fmt(sendAt)}`);
         loadScheduled();
+        if (editingDraft) loadDrafts();
         resetComposer({ force: true });
         setTab("planned");
       } else {
-        // Büyük kitle partiler hâlinde (saniyede ~500) gider: geçmişte ilerler.
+        // Önce taslak olarak yaz (gönderim düşerse içerik kaybolmasın), sonra yayınla.
+        const id = await persist(editingDraft ? editing.id : null, "draft", null);
+        setEditing({ kind: "draft", id });
+        const data = await invokeFn("send-notification", { id }, { invalid_status: "Bu bildirim zaten gönderilmiş ya da iptal edilmiş." });
+        const p = data.push || {};
         toast.success(
-          (data.queued
-            ? `Gönderim başladı: ${data.recipients} cihaz partiler hâlinde gönderiliyor (ilerleme Geçmiş'te)`
-            : `Gönderildi! ${data.recipients} cihaza ulaştı`) +
-            (form.saveInApp ? `, ${data.in_app_count} kullanıcıya uygulama içi eklendi.` : ".")
+          `Gönderildi! ${n0(data.recipients)} kişiye ulaştı` +
+            (form.sendPush ? ` · ${n0(p.sent)} cihaza anlık bildirim${p.failed ? `, ${n0(p.failed)} başarısız` : ""}.` : ".")
         );
         setHistoryPage(0);
         loadHistory();
+        loadDrafts();
         resetComposer({ force: true });
       }
-      if (editingDraft) loadDrafts();
     } catch (e) {
       console.error(e);
-      if (e.duplicate) {
-        // Aynı gönderim zaten yapılmış (çift tık / tekrar): ikinci kez gitmedi.
-        toast.info("Bu bildirim zaten gönderildi; tekrar gönderilmedi.");
-        loadHistory();
-        resetComposer({ force: true });
-      } else {
-        toast.error((editingSchedule ? "Plan güncellenemedi: " : "Bildirim gönderilemedi: ") + e.message);
-      }
+      toast.error((editingSchedule ? "Plan güncellenemedi: " : "Bildirim gönderilemedi: ") + errText(e));
+      loadDrafts();
     } finally {
       setSending(false);
-    }
-  }
-
-  // Yalnız kendi cihaz(lar)ına deneme: geçmişe ve kullanıcıların uygulama
-  // içine yazılmaz. Ses / görsel / hedef ekranı gerçek cihazda görmek için.
-  async function sendTest() {
-    if (!form.title.trim() || !form.message.trim()) {
-      toast.error("Başlık ve mesaj zorunludur.");
-      return;
-    }
-    setTesting(true);
-    try {
-      const data = await invokeSend({
-        type: NOTIF_TYPE,
-        title: form.title.trim(),
-        subtitle: form.subtitle.trim() || undefined,
-        message: form.message.trim(),
-        image: form.image || undefined,
-        launchUrl: form.launchUrl.trim() || undefined,
-        testSelf: true,
-        testEmail: testEmail.trim() || undefined,
-        idempotencyKey: newSendKey(),
-      });
-      const who = data.test_email || "senin hesabın";
-      if (!data.devices && !data.recipients) {
-        toast.warn(`${who} için kayıtlı cihaz yok — uygulamanın yeni sürümüyle bu hesapla giriş yapıp bildirim izni ver.`);
-      } else {
-        toast.success(`Deneme gönderildi (${who}): ${data.devices} cihaz${data.recipients > data.devices ? " (+ eski sürüm)" : ""}.`);
-      }
-    } catch (e) {
-      toast.error("Deneme gönderilemedi: " + e.message);
-    } finally {
-      setTesting(false);
     }
   }
 
@@ -866,17 +739,11 @@ export default function NotificationsPanel() {
       ? "💾 Planı Güncelle"
       : timing.mode === "later"
         ? "⏰ Zamanla"
-        : timing.mode === "repeat"
-          ? "🔁 Tekrarı Başlat"
-          : form.segment === "all"
-            ? "🚀 Tüm Cihazlara Gönder"
-            : "🎯 Hedef Kitleye Gönder";
+        : form.segment === "all"
+          ? "🚀 Tüm Müşterilere Gönder"
+          : "🎯 Hedef Kitleye Gönder";
 
-  const ctxTitle = editingSchedule
-    ? "Plan düzenleniyor"
-    : editingDraft
-      ? "Taslak"
-      : "Yeni bildirim";
+  const ctxTitle = editingSchedule ? "Plan düzenleniyor" : editingDraft ? "Taslak" : "Yeni bildirim";
   const ctxSub = dirty
     ? "● Kaydedilmemiş değişiklik"
     : editingDraft
@@ -885,8 +752,7 @@ export default function NotificationsPanel() {
         ? STATUS_PILL[editing.status]?.label || ""
         : "";
 
-  // Geçmiş sayfalama — istemci tarafında dilimleme (loadHistory zaten en son
-  // 20 kaydı çekiyor; sunucu tarafı range'e gerek yok).
+  // Geçmiş sayfalama — istemci tarafında dilimleme (son 20 kayıt).
   const historyPages = Math.max(1, Math.ceil(history.length / HISTORY_PAGE_SIZE));
   const safeHistoryPage = Math.min(historyPage, historyPages - 1);
   const pagedHistory = history.slice(
@@ -896,6 +762,7 @@ export default function NotificationsPanel() {
 
   const counts = { drafts: drafts.length, planned: scheduled.length };
   const todayLocal = toLocalInput(new Date().toISOString());
+  const logo = `${import.meta.env.BASE_URL}logo-sm.png`;
 
   return (
     <div className="wrap notif-panel">
@@ -903,14 +770,12 @@ export default function NotificationsPanel() {
         <div>
           <h1>Bildirim Gönder</h1>
           <p className="page-sub">
-            Herkese ya da seçtiğin kitleye push bildirimi gönder — hemen, ileri
-            bir saatte ya da düzenli aralıklarla. Yarım kalanı taslak olarak sakla.
+            Herkese ya da seçtiğin kitleye bildirim gönder — hemen ya da ileri
+            bir saatte. Yarım kalanı taslak olarak sakla.
           </p>
-          {tokenSummary ? (
-            <p className="hint" title="Uygulamanın yeni (Expo push) sürümünde kayıtlı cihazlar. Eski sürümdekilere geçiş süresince OneSignal'den gider.">
-              Yeni sürümde push alabilen: <b>{tokenSummary.users}</b> kişi · {tokenSummary.reachable} cihaz
-              (iOS {tokenSummary.ios} · Android {tokenSummary.android}
-              {tokenSummary.denied ? ` · izin kapalı ${tokenSummary.denied}` : ""})
+          {reach ? (
+            <p className="hint" title="Uygulamada etkin push kaydı olan müşteriler. Kampanya bildirimlerinde yalnız pazarlama izni verenlere push gider.">
+              Toplam <b>{n0(reach.users)}</b> müşteri · {n0(reach.push_reachable)} kişi anlık bildirim alabiliyor
             </p>
           ) : null}
         </div>
@@ -961,24 +826,7 @@ export default function NotificationsPanel() {
                 value={form.title}
                 maxLength={MAX_TITLE}
                 onChange={(e) => set("title")(e.target.value)}
-                placeholder="Koordinat'ta Fırsatları Kaçırma 😍"
-              />
-            </div>
-
-            {/* Alt başlık (iOS) */}
-            <div className="notif-field">
-              <label className="notif-label">
-                Alt Başlık (Subtitle) — yalnızca iOS
-                <span className="notif-count">
-                  {form.subtitle.length}/{MAX_SUBTITLE}
-                </span>
-              </label>
-              <input
-                className="notif-input"
-                value={form.subtitle}
-                maxLength={MAX_SUBTITLE}
-                onChange={(e) => set("subtitle")(e.target.value)}
-                placeholder="Sana özel kampanyalar seni bekliyor ☕"
+                placeholder="Serenity'de Fırsatları Kaçırma 😍"
               />
             </div>
 
@@ -996,7 +844,7 @@ export default function NotificationsPanel() {
                 maxLength={MAX_MESSAGE}
                 rows={3}
                 onChange={(e) => set("message")(e.target.value)}
-                placeholder="Damgalarını topla, kartın dolunca kahve senden değil bizden! 🎁"
+                placeholder="Yapraklarını topla, kartın dolunca kahve senden değil bizden! 🎁"
               />
             </div>
 
@@ -1007,14 +855,7 @@ export default function NotificationsPanel() {
                 {form.image ? (
                   <div className="notif-thumb">
                     <img src={form.image} alt="" />
-                    <button
-                      type="button"
-                      className="notif-thumb-x"
-                      onClick={() => {
-                        deleteImage(form.image); // kullanılmıyorsa R2'den silinir
-                        set("image")("");
-                      }}
-                    >
+                    <button type="button" className="notif-thumb-x" onClick={() => set("image")("")}>
                       ✕
                     </button>
                   </div>
@@ -1022,7 +863,7 @@ export default function NotificationsPanel() {
                   <button
                     type="button"
                     className="btn-secondary upload-btn"
-                    disabled={uploading === "image"}
+                    disabled={uploading === "image" || !canEdit}
                     onClick={() => imageInputRef.current?.click()}
                   >
                     {uploading === "image" ? "Yükleniyor…" : "＋ Görsel Yükle"}
@@ -1041,116 +882,148 @@ export default function NotificationsPanel() {
               </div>
             </div>
 
-            {/* Hedef ekran — uygulamanın allowlist'indeki ekranlar (lib/pushTargets.js) */}
+            {/* Hedef ekran — uygulamanın rotaları (lib/pushTargets.js) */}
             <div className="notif-field">
               <label className="notif-label">Dokununca açılacak ekran</label>
-              <select
-                className="notif-input"
-                value={target.key}
-                onChange={(e) => pickTarget(e.target.value, "")}
-              >
+              <select className="notif-input" value={target.key} onChange={(e) => pickTarget(e.target.value, "")}>
                 {PUSH_TARGETS.map((t) => (
                   <option key={t.key} value={t.key}>
                     {t.label}
                   </option>
                 ))}
               </select>
-              {(() => {
-                const meta = PUSH_TARGETS.find((t) => t.key === target.key);
-                if (!meta?.param) return null;
-                if (meta.param.kind === "game") {
-                  return (
-                    <select
-                      className="notif-input"
-                      style={{ marginTop: 8 }}
-                      value={target.param}
-                      onChange={(e) => pickTarget(target.key, e.target.value)}
-                    >
-                      <option value="">{meta.param.optional ? "Tüm oyunlar" : "Oyun seç…"}</option>
-                      {GAME_OPTIONS.map(([k, label]) => (
-                        <option key={k} value={k}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  );
-                }
-                return (
-                  <input
-                    className="notif-input"
-                    style={{ marginTop: 8 }}
-                    value={target.param}
-                    onChange={(e) => pickTarget(target.key, e.target.value)}
-                    placeholder={meta.param.kind === "url" ? "https://…" : "ornek-yazi-adresi"}
-                    aria-label={meta.param.label}
-                  />
-                );
-              })()}
+              {targetMeta?.param?.kind === "record" && (
+                <select
+                  className="notif-input"
+                  style={{ marginTop: 8 }}
+                  value={target.param}
+                  onChange={(e) => pickTarget(target.key, e.target.value)}
+                  aria-label={targetMeta.param.label}
+                >
+                  <option value="">{records[recTable] ? `${targetMeta.param.label} seç…` : "Yükleniyor…"}</option>
+                  {target.param && !(records[recTable] || []).some((r) => r.id === target.param) && (
+                    <option value={target.param}>{target.param}</option>
+                  )}
+                  {(records[recTable] || []).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              )}
               <p className="hint">
                 {targetError ||
-                  (target.key === "url"
-                    ? "Web bağlantısı bildirime dokununca değil, uygulamadaki bildirim detayından açılır."
-                    : target.key === "detail"
-                      ? "Bildirim, uygulamada görseli ve tam metniyle açılır."
-                      : "Giriş yapmamış kullanıcıda uygulama yalnızca açılır.")}
+                  (target.key === "detail"
+                    ? "Bildirim, uygulamanın Bildirimler ekranında görseli ve tam metniyle açılır."
+                    : "Giriş yapmamış kullanıcıda uygulama yalnızca açılır.")}
               </p>
             </div>
 
-            {/* Uygulama içi kayıt */}
+            {/* Anlık bildirim (push) — uygulama içi kayıt her zaman yazılır */}
             <label className="notif-check">
-              <input
-                type="checkbox"
-                checked={form.saveInApp}
-                onChange={(e) => set("saveInApp")(e.target.checked)}
-              />
+              <input type="checkbox" checked={form.sendPush} onChange={(e) => set("sendPush")(e.target.checked)} />
               <span>
-                Uygulama içi bildirimlere de ekle
-                <small>Alıcıların Bildirimler ekranında görünür.</small>
+                Anlık bildirim (push) olarak da gönder
+                <small>Bildirim her zaman alıcıların Bildirimler ekranında görünür; kapalıysa telefona push gitmez.</small>
               </span>
             </label>
+
+            {/* Bildirim türü — push filtresi ve ETK kuralı buna bağlı */}
+            <div className="notif-field">
+              <label className="notif-label">Bildirim Türü</label>
+              <select className="notif-input" value={form.type} onChange={(e) => set("type")(e.target.value)}>
+                {Object.entries(NOTIF_TYPES).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <p className="hint">
+                {NOTIF_TYPES[form.type]?.hint} Bildirim tercihinden bu türü kapatanlara push gitmez.
+              </p>
+            </div>
 
             {/* Hedef kitle */}
             <div className="notif-field">
               <label className="notif-label">Hedef Kitle</label>
               <select className="notif-input" value={form.segment} onChange={(e) => pickSegment(e.target.value)}>
-                <option value="all">Tüm aboneler</option>
-                {catalog
-                  .filter((c) => c.key !== "all")
-                  .map((c) => (
-                    <option key={c.key} value={c.key}>
-                      {c.title}
-                    </option>
-                  ))}
+                <option value="all">Tüm müşteriler</option>
+                {SEGMENTS.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.title}
+                  </option>
+                ))}
               </select>
               {segMeta && form.segment !== "all" && (
                 <>
                   <p className="hint">{segMeta.description}</p>
-                  <div className="notif-seg-params">
-                    {(segMeta.params || []).map((prm) => (
-                      <label key={prm.key} className="notif-seg-param">
-                        <span>{prm.label}</span>
-                        <input
-                          className="notif-input"
-                          type="number"
-                          min={prm.min}
-                          max={prm.max}
-                          value={form.segmentParams[prm.key] ?? prm.default}
-                          onChange={(e) =>
-                            set("segmentParams")({ ...form.segmentParams, [prm.key]: e.target.value })
-                          }
-                        />
-                      </label>
-                    ))}
-                  </div>
+                  {segMeta.params.length > 0 && (
+                    <div className="notif-seg-params">
+                      {segMeta.params.map((prm) => (
+                        <label key={prm.key} className="notif-seg-param">
+                          <span>{prm.label}</span>
+                          <input
+                            className="notif-input"
+                            type="number"
+                            min={prm.min}
+                            max={prm.max}
+                            value={form.segmentParams[prm.key] ?? ""}
+                            onChange={(e) => setParam(prm.key, e.target.value)}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {segMeta.tiers && (
+                    <div className="notif-chips" role="group" aria-label="Seviyeler">
+                      {tiers.length === 0 && <span className="hint">Etkin seviye yok.</span>}
+                      {tiers.map((t) => {
+                        const on = (form.segmentParams.tiers || []).includes(t.id);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            aria-pressed={on}
+                            className={"chip" + (on ? " on" : "")}
+                            onClick={() =>
+                              setParam(
+                                "tiers",
+                                on
+                                  ? (form.segmentParams.tiers || []).filter((x) => x !== t.id)
+                                  : [...(form.segmentParams.tiers || []), t.id]
+                              )
+                            }
+                          >
+                            {t.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {segMeta.flags && (
+                    <div className="notif-seg-flags">
+                      {FLAG_PARAMS.map(([k, label]) => (
+                        <label key={k}>
+                          <input type="checkbox" checked={!!form.segmentParams[k]} onChange={(e) => setParam(k, e.target.checked)} />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {form.segment === "user" && (
+                    <UserPicker value={form.segmentParams.user_ids || []} onChange={(v) => setParam("user_ids", v)} />
+                  )}
                   <p className="notif-audience">
                     {audience === null
                       ? "Alıcılar hesaplanıyor…"
                       : audience === -1
-                        ? "Alıcı sayısı hesaplanamadı (SQL kurulumu: bildirim_hedefli_zamanli.sql)"
-                        : `👥 Şu an ${audience} kişi`}
+                        ? "Alıcı sayısı hesaplanamadı"
+                        : `👥 Şu an ${n0(audience.users)} kişi · ${n0(audience.push_reachable)} kişiye anlık bildirim ulaşabilir`}
                     <small>
-                      Bildirim tercihlerinden &quot;Duyurular&quot;ı kapatanlar hariç.
-                      {timing.mode !== "now" && " Zamanlanmış/tekrarlayan gönderimde kitle gönderim anında yeniden hesaplanır."}
+                      {form.type === "campaign"
+                        ? "Kampanya ticari iletidir: push yalnız pazarlama iznini (ETK) verenlere gider."
+                        : "Bildirim tercihinden bu türü kapatanlar push sayısına girmez."}
+                      {timing.mode !== "now" && " Zamanlanmış gönderimde kitle gönderim anında yeniden hesaplanır."}
                     </small>
                   </p>
                 </>
@@ -1164,7 +1037,6 @@ export default function NotificationsPanel() {
                 {[
                   ["now", "Hemen"],
                   ["later", "İleri tarihte"],
-                  ["repeat", "Tekrarlayan"],
                 ].map(([key, label]) => (
                   <button
                     key={key}
@@ -1198,31 +1070,19 @@ export default function NotificationsPanel() {
               </div>
             )}
 
-            {timing.mode === "repeat" && <RecurrenceEditor rec={timing.rec} setRec={setRec} preview={preview} />}
-
-            <div className="notif-test">
-              <div className="notif-test-head">
-                <span className="notif-rec-label">Önce kendine dene</span>
-                <small>Yalnız deneme alıcısının cihazlarına ve bildirim kutusuna gider; geçmişe ve diğer kullanıcılara yazılmaz.</small>
-              </div>
-              <div className="notif-test-row">
-                <input
-                  className="notif-input"
-                  type="email"
-                  value={testEmail}
-                  onChange={(e) => saveTestEmail(e.target.value)}
-                  placeholder="Deneme alıcısı e-postası (boş = sen)"
-                  title="Kendime Dene bu e-postanın hesabındaki cihazlara gider. Boş bırakırsan panele giriş yaptığın hesap."
-                />
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={sendTest}
-                  disabled={testing || sending || !!targetError || !form.title.trim() || !form.message.trim()}
-                >
-                  {testing ? "Gönderiliyor…" : "📱 Kendime Dene"}
-                </button>
-              </div>
+            {/* Bitiş — uygulamanın Bildirimler ekranından kalkar */}
+            <div className="notif-field">
+              <label className="notif-label">Bitiş (uygulamadan kalkar)</label>
+              <input
+                className="notif-input"
+                type="datetime-local"
+                min={todayLocal}
+                value={form.expiresLocal}
+                onChange={(e) => set("expiresLocal")(e.target.value)}
+              />
+              <p className="hint" style={{ margin: "6px 0 0" }}>
+                Boş = kalıcı. Süreli kampanyalarda bitişten sonra bildirim kutusunda görünmez.
+              </p>
             </div>
 
             <div className="notif-actions">
@@ -1235,7 +1095,7 @@ export default function NotificationsPanel() {
                   type="button"
                   className="btn-secondary"
                   onClick={saveDraft}
-                  disabled={savingDraft || sending || (editingDraft && !dirty)}
+                  disabled={!canEdit || savingDraft || sending || (editingDraft && !dirty)}
                   title="Kısayol: ⌘S / Ctrl+S"
                 >
                   {savingDraft ? "Kaydediliyor…" : editingDraft ? "Taslağı Kaydet" : "Taslak Olarak Kaydet"}
@@ -1245,6 +1105,7 @@ export default function NotificationsPanel() {
                 {submitLabel}
               </button>
             </div>
+            {!canEdit && <p className="hint">Bildirim göndermek için düzenleme yetkisi gerekir.</p>}
           </div>
 
           {/* ---------- SAĞ: ÖNİZLEME ---------- */}
@@ -1256,12 +1117,11 @@ export default function NotificationsPanel() {
               <div className="notif-phone-time">9:41</div>
               <div className="ios-notif">
                 <div className="ios-notif-icon">
-                  <span>☕</span>
+                  <img src={logo} alt="" />
                 </div>
                 <div className="ios-notif-body">
-                  <div className="ios-notif-app">KOORDINAT COFFEE • şimdi</div>
+                  <div className="ios-notif-app">SERENITY CAFE • şimdi</div>
                   <div className="ios-notif-title">{form.title || "Bildirim başlığı"}</div>
-                  {form.subtitle ? <div className="ios-notif-sub">{form.subtitle}</div> : null}
                   <div className="ios-notif-msg">{form.message || "Bildirim mesajı burada görünecek."}</div>
                 </div>
                 {form.image ? (
@@ -1280,8 +1140,8 @@ export default function NotificationsPanel() {
 
             {/* Uygulama içi kart önizlemesi */}
             <div className="inapp-preview">
-              <div className="inapp-ic" style={{ background: "#FFF4ED", color: "var(--brand)" }}>
-                {NOTIF_ICON}
+              <div className="inapp-ic" style={{ background: "rgba(var(--accent-rgb), 0.14)", color: "var(--brand)" }}>
+                {TYPE_ICON[form.type] || "🔔"}
               </div>
               <div className="inapp-txt">
                 <b>{form.title || "Bildirim başlığı"}</b>
@@ -1302,32 +1162,28 @@ export default function NotificationsPanel() {
           {loadingDrafts ? (
             <div className="skeleton-block" style={{ height: 120 }} />
           ) : drafts.length === 0 ? (
-            <div className="empty">
-              Henüz taslak yok. Oluştur sekmesinde “Taslak Olarak Kaydet”e bas (⌘S).
-            </div>
+            <div className="empty">Henüz taslak yok. Oluştur sekmesinde “Taslak Olarak Kaydet”e bas (⌘S).</div>
           ) : (
             <div className="notif-hist-list">
-              {drafts.map((d) => {
-                const p = d.payload || {};
-                const when = timingLabel(p.timing);
-                return (
-                  <div
-                    key={d.id}
-                    className={"notif-hist-row clickable" + (editingDraft && editing.id === d.id ? " is-open" : "")}
-                    onClick={() => openDraft(d)}
-                  >
-                    <span className="notif-hist-ic">📝</span>
-                    <div className="notif-hist-main">
-                      <b>{p.title || "(Başlıksız)"}</b>
-                      <span>{p.message || "—"}</span>
-                      <span>
-                        {segLabel(p.segment)}
-                        {when ? ` · ${when}` : ""}
-                      </span>
-                    </div>
-                    <div className="notif-hist-meta">
-                      <span className="notif-hist-date">Güncellendi {fmt(d.updated_at)}</span>
-                    </div>
+              {drafts.map((d) => (
+                <div
+                  key={d.id}
+                  className={"notif-hist-row clickable" + (editingDraft && editing.id === d.id ? " is-open" : "")}
+                  onClick={() => openDraft(d)}
+                >
+                  <span className="notif-hist-ic">📝</span>
+                  <div className="notif-hist-main">
+                    <b>{d.title || "(Başlıksız)"}</b>
+                    <span>{d.body || "—"}</span>
+                    <span>
+                      {segLabel(d)}
+                      {d.scheduled_at ? ` · ⏰ ${fmt(d.scheduled_at)}` : ""}
+                    </span>
+                  </div>
+                  <div className="notif-hist-meta">
+                    <span className="notif-hist-date">Güncellendi {fmt(d.updated_at)}</span>
+                  </div>
+                  {canEdit && (
                     <div className="notif-row-actions" onClick={(e) => e.stopPropagation()}>
                       <button className="notif-hist-resend" onClick={() => openDraft(d)}>
                         Düzenle
@@ -1339,9 +1195,9 @@ export default function NotificationsPanel() {
                         Sil
                       </button>
                     </div>
-                  </div>
-                );
-              })}
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -1354,9 +1210,8 @@ export default function NotificationsPanel() {
             <h2>Planlanan Bildirimler</h2>
           </div>
           <p className="hint" style={{ marginTop: -4 }}>
-            Saatler Türkiye saatidir. Tekrarlayan planlarda 6 saatten fazla
-            gecikmiş bir tur gönderilmez, sonrakine geçilir; art arda 3 hata
-            alan plan durur.
+            Saatler Türkiye saatidir. Zamanı gelen bildirimi sunucu her dakika
+            kontrol edip gönderir; gönderilen bildirim Geçmiş&apos;e taşınır.
           </p>
           {loadingScheduled ? (
             <div className="skeleton-block" style={{ height: 120 }} />
@@ -1366,49 +1221,26 @@ export default function NotificationsPanel() {
             <div className="notif-hist-list">
               {scheduled.map((r) => {
                 const pill = STATUS_PILL[r.status];
-                const last = r.result;
-                const lastNote = last?.error
-                  ? `${last.outcome === "skipped" ? "⏭" : "❌"} ${last.error}`
-                  : last?.outcome === "sent"
-                    ? `Son gönderim ${fmt(last.at)} · ${last.recipients ?? 0} alıcı`
-                    : "";
                 const isOpen = editingSchedule && editing.id === r.id;
                 return (
                   <div key={r.id} className={"notif-hist-row" + (isOpen ? " is-open" : "")}>
-                    <span className="notif-hist-ic">{r.recurrence ? "🔁" : "⏰"}</span>
+                    <span className="notif-hist-ic">⏰</span>
                     <div className="notif-hist-main">
-                      <b>{r.payload?.title}</b>
+                      <b>{r.title}</b>
                       <span>
-                        {r.recurrence ? describeRecurrence(r.recurrence) : fmtLong(r.send_at)} ·{" "}
-                        {segLabel(r.payload?.segment)}
+                        {fmtLong(r.scheduled_at)} · {segLabel(r)}
                       </span>
-                      {lastNote && <span className={last?.error ? "notif-hist-note" : ""}>{lastNote}</span>}
                     </div>
                     <div className="notif-hist-meta">
                       {pill && <span className={"pill " + pill.cls}>{pill.label}</span>}
-                      {r.status === "pending" && (
-                        <span className="notif-hist-date">{r.recurrence ? "Sonraki: " : ""}{fmt(r.send_at)}</span>
-                      )}
-                      {r.recurrence && r.run_count > 0 && (
-                        <span className="notif-hist-date">{r.run_count} kez gönderildi</span>
-                      )}
+                      <span className="notif-hist-date">{fmt(r.scheduled_at)}</span>
                     </div>
-                    {r.status !== "sending" && (
+                    {canEdit && (
                       <div className="notif-row-actions">
                         <button className="notif-hist-resend" onClick={() => openSchedule(r)}>
                           Düzenle
                         </button>
-                        {r.recurrence && r.status === "pending" && (
-                          <button className="notif-hist-resend" onClick={() => setScheduleStatus(r, "paused")}>
-                            Duraklat
-                          </button>
-                        )}
-                        {r.recurrence && (r.status === "paused" || r.status === "failed") && (
-                          <button className="notif-hist-resend" onClick={() => setScheduleStatus(r, "pending")}>
-                            Sürdür
-                          </button>
-                        )}
-                        <button className="notif-hist-resend danger" onClick={() => setScheduleStatus(r, "cancelled")}>
+                        <button className="notif-hist-resend danger" onClick={() => cancelSchedule(r)}>
                           İptal
                         </button>
                       </div>
@@ -1427,17 +1259,10 @@ export default function NotificationsPanel() {
           <div className="content-head">
             <h2>Gönderim Geçmişi</h2>
           </div>
-          {/* ⚠️ 20 EYLÜL 2026 ÖNCESİ KAYITLARDA OKUNMA SAYISI YOK.
-              Okunma, notifications.broadcast_id ↔ admin_notifications.id bağı
-              üzerinden sayılıyor. Bu bağı yazan Edge Function sürümü canlıya
-              ancak 20 Eylül'de çıktı (deploy edilmemiş kalmıştı), o yüzden
-              önceki 8063 satırın hepsinde broadcast_id null. Geriye dönük
-              doldurmak MÜMKÜN DEĞİL: hangi satırın hangi gönderime ait olduğu
-              yalnızca bu bağda tutuluyordu. Yeni gönderimler sayılıyor. */}
           <p className="hint" style={{ marginTop: -4 }}>
-            👁 okunma ve toplam ulaşılan kişi sayısı <b>20 Eylül 2026&apos;dan
-            sonraki</b> gönderimlerde görünür; daha eski kayıtlarda bu bağ
-            tutulmuyordu. 🔁 işaretliler bir plandan gönderildi.
+            👁 okunma: bildirimi uygulamada açan kişi / ulaşılan kişi · 📱 anlık
+            bildirimin ulaştığı cihaz. Otomatik kişisel bildirimler (doğum günü,
+            görüş yanıtı…) burada listelenmez.
           </p>
           {loadingHistory ? (
             <div className="skeleton-block" style={{ height: 120 }} />
@@ -1446,57 +1271,72 @@ export default function NotificationsPanel() {
           ) : (
             <>
               <div className="notif-hist-list">
-                {pagedHistory.map((h) => (
-                  <div className="notif-hist-row" key={h.id}>
-                    <span className="notif-hist-ic">{h.schedule_id ? "🔁" : NOTIF_ICON}</span>
-                    <div className="notif-hist-main">
-                      <b>{h.title}</b>
-                      <span>{h.message}</span>
-                    </div>
-                    <div className="notif-hist-meta">
-                      <span className="notif-hist-count">
-                        {/* Okunma: bildirime dokunup uygulamada açan kişi sayısı.
-                            Eski kayıtlarda bağ (broadcast_id) yok → gizlenir. */}
-                        {h.read_count != null ? (
-                          <span
-                            className="notif-hist-read"
-                            title={`${h.read_count} kişi okudu / ${h.inapp_total} kişiye ulaştı`}
-                          >
-                            👁 {h.read_count}
-                            {h.inapp_total ? `/${h.inapp_total}` : ""}
+                {pagedHistory.map((h) => {
+                  const ps = h.push_stats || {};
+                  const pill = STATUS_PILL[h.status];
+                  return (
+                    <div className="notif-hist-row" key={h.id}>
+                      <span className="notif-hist-ic">{TYPE_ICON[h.type] || "🔔"}</span>
+                      <div className="notif-hist-main">
+                        <b>{h.title}</b>
+                        <span>{h.body}</span>
+                        <span>
+                          {NOTIF_TYPES[h.type]?.label || h.type} · {segLabel(h)}
+                        </span>
+                      </div>
+                      <div className="notif-hist-meta">
+                        {pill && <span className={"pill " + pill.cls}>{pill.label}</span>}
+                        {h.status !== "cancelled" && (
+                          <span className="notif-hist-count">
+                            {h.read_count != null ? (
+                              <span
+                                className="notif-hist-read"
+                                title={`${h.read_count} kişi okudu / ${h.recipient_count ?? 0} kişiye ulaştı`}
+                              >
+                                👁 {h.read_count}
+                                {h.recipient_count ? `/${h.recipient_count}` : ""}
+                              </span>
+                            ) : null}
+                            {h.send_push ? (
+                              <span
+                                title={
+                                  `Expo: ${ps.sent ?? 0}/${ps.devices ?? 0} cihaz kabul edildi` +
+                                  (ps.failed ? ` · ${ps.failed} başarısız` : "") +
+                                  (ps.deactivated ? ` · ${ps.deactivated} geçersiz (uygulama silinmiş)` : "")
+                                }
+                              >
+                                📱 {ps.sent ?? 0}
+                                {h.status === "sending" ? " ⏳" : ""}
+                                {ps.failed ? " ⚠️" : ""}
+                              </span>
+                            ) : (
+                              <span title="Yalnız uygulama içi gönderildi">📱 —</span>
+                            )}
                           </span>
-                        ) : null}
-                        {h.push ? (
-                          <span
-                            title={
-                              `Expo: ${h.push.sent}/${h.push.targeted} cihaz kabul edildi` +
-                              (h.push.failed ? ` · ${h.push.failed} başarısız` : "") +
-                              (h.push.invalid ? ` · ${h.push.invalid} geçersiz (uygulama silinmiş)` : "") +
-                              (h.push.legacy_users ? ` · eski sürüm (OneSignal): ${h.push.legacy_users} kişi` : "") +
-                              (h.push.last_error ? `\nSon hata: ${h.push.last_error}` : "")
-                            }
-                          >
-                            📱 {h.push.sent + h.push.legacy_users}
-                            {["queued", "sending"].includes(h.push.status) ? ` / ${h.push.targeted + h.push.legacy_users} ⏳` : ""}
-                            {h.push.status === "failed" ? " ⚠️" : ""}
-                          </span>
-                        ) : (
-                          <span title="Push gönderilen cihaz sayısı">📱 {h.recipients_count}</span>
                         )}
-                      </span>
-                      <span className="notif-hist-date">{fmt(h.created_at)}</span>
+                        <span className="notif-hist-date">{fmt(h.sent_at || h.created_at)}</span>
+                      </div>
+                      <div className="notif-row-actions">
+                        {canEdit && h.status === "failed" && (
+                          <button className="notif-hist-resend" onClick={() => resend(h)} title="Aynı hedef kitleye yeniden gönder">
+                            ↻ Yeniden gönder
+                          </button>
+                        )}
+                        {/* Kopyala — doğrudan göndermez; düzenleyiciye yükler (yanlış
+                            tıklamayla TÜM müşterilere bildirim gitmesin). */}
+                        {canEdit && (
+                          <button
+                            className="notif-hist-resend"
+                            onClick={() => copyFromHistory(h)}
+                            title="Bu bildirimi düzenleyiciye kopyala (tekrar gönder, zamanla ya da taslak olarak sakla)"
+                          >
+                            ↻ Kopyala
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    {/* Kopyala — doğrudan göndermez; düzenleyiciye yükler (yanlış
-                        tıklamayla TÜM kullanıcılara bildirim gitmesin). */}
-                    <button
-                      className="notif-hist-resend"
-                      onClick={() => copyFromHistory(h)}
-                      title="Bu bildirimi düzenleyiciye kopyala (tekrar gönder, zamanla ya da taslak olarak sakla)"
-                    >
-                      ↻ Kopyala
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {history.length > HISTORY_PAGE_SIZE && (
@@ -1529,164 +1369,93 @@ export default function NotificationsPanel() {
 }
 
 // =============================================================================
-// RecurrenceEditor — "Tekrarlayan" gönderim kuralı
+// UserPicker — "Belirli kişiler" hedef kitlesi (panel_user_search)
 // =============================================================================
-// Kuralın doğruluğunu ve sonraki gönderimleri SQL söyler (preview); burada
-// yalnızca kural düzenlenir. Saatler Türkiye saati (Europe/Istanbul).
-function RecurrenceEditor({ rec, setRec, preview }) {
-  const set = (k) => (v) => setRec((r) => ({ ...r, [k]: v }));
-  const toggleDay = (d) =>
-    setRec((r) => ({ ...r, days: r.days.includes(d) ? r.days.filter((x) => x !== d) : [...r.days, d] }));
-  const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+function UserPicker({ value, onChange }) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [names, setNames] = useState({});
+  const label = (r) => `${r?.name?.trim() || "İsimsiz"}${r?.member_code ? ` (${r.member_code})` : ""}`;
+
+  // Arama: en az 2 karakter, 350 ms gecikmeli.
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) {
+      setResults([]);
+      return undefined;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const t = setTimeout(async () => {
+      const { data, error } = await supabase.rpc("panel_user_search", { p_query: term, p_limit: 8 });
+      if (cancelled) return;
+      if (error) console.error(error);
+      setResults(data || []);
+      setSearching(false);
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [q]);
+
+  // Kayıtlı seçimlerin adları (taslak/kopya açılınca).
+  useEffect(() => {
+    const missing = value.filter((id) => !names[id]);
+    if (!missing.length) return;
+    fetchProfileNames(missing)
+      .then((m) => setNames((n) => ({ ...n, ...Object.fromEntries(Object.entries(m).map(([id, r]) => [id, r ? label(r) : "Bulunamadı"])) })))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
 
   return (
-    <div className="notif-rec">
-      <div className="notif-rec-row">
-        <div className="notif-mode sm" role="radiogroup" aria-label="Sıklık">
-          {[
-            ["daily", "Her gün"],
-            ["weekly", "Her hafta"],
-            ["monthly", "Her ay"],
-            ["yearly", "Her yıl"],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="radio"
-              aria-checked={rec.freq === key}
-              className={rec.freq === key ? "on" : ""}
-              onClick={() => set("freq")(key)}
-            >
-              {label}
+    <div className="notif-seg-params" style={{ gridTemplateColumns: "1fr" }}>
+      <div className="notif-chips">
+        {value.map((id) => (
+          <span key={id} className="chip on">
+            {names[id] || id.slice(0, 8)}
+            <button type="button" className="chip-x" aria-label="Kaldır" onClick={() => onChange(value.filter((x) => x !== id))}>
+              ✕
             </button>
-          ))}
-        </div>
-        <label className="notif-rec-inline">
-          <span>Saat</span>
-          <input
-            className="notif-input"
-            type="time"
-            step={300}
-            value={rec.time}
-            onChange={(e) => set("time")(e.target.value)}
-          />
-        </label>
+          </span>
+        ))}
+        {!value.length && <span className="hint">Henüz kişi seçilmedi.</span>}
       </div>
-
-      {rec.freq === "weekly" && (
-        <div className="notif-days" role="group" aria-label="Günler">
-          {WEEKDAYS.map(([n, label]) => (
-            <button
-              key={n}
-              type="button"
-              aria-pressed={rec.days.includes(n)}
-              className={"chip" + (rec.days.includes(n) ? " on" : "")}
-              onClick={() => toggleDay(n)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {rec.freq === "monthly" && (
-        <label className="notif-rec-inline">
-          <span>Ayın</span>
-          <select className="notif-input" value={rec.day} onChange={(e) => set("day")(Number(e.target.value))}>
-            {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-              <option key={d} value={d}>
-                {d}.
-              </option>
+      <div>
+        <input
+          className="notif-input"
+          type="search"
+          placeholder="Ad, üye kodu ya da e-posta ile ara (en az 2 karakter)…"
+          aria-label="Kişi ara"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        {results.length > 0 && (
+          <ul className="notif-user-results">
+            {results.map((r) => (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  disabled={value.includes(r.id)}
+                  onClick={() => {
+                    setNames((n) => ({ ...n, [r.id]: label(r) }));
+                    onChange([...value, r.id]);
+                    setQ("");
+                  }}
+                >
+                  <b>{r.name?.trim() || "İsimsiz"}</b>
+                  <small>
+                    {r.member_code}
+                    {r.email_hint ? ` · ${r.email_hint}` : ""}
+                  </small>
+                </button>
+              </li>
             ))}
-            <option value={LAST_DAY}>son</option>
-          </select>
-          <span>günü</span>
-        </label>
-      )}
-
-      {rec.freq === "yearly" && (
-        <label className="notif-rec-inline">
-          <span>Her yıl</span>
-          <select className="notif-input" value={rec.day} onChange={(e) => set("day")(Number(e.target.value))}>
-            {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <select className="notif-input" value={rec.month || 1} onChange={(e) => set("month")(Number(e.target.value))}>
-            {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-              <option key={m} value={m}>
-                {new Date(2024, m - 1, 1).toLocaleDateString("tr-TR", { month: "long" })}
-              </option>
-            ))}
-          </select>
-          <span>(yoksa ayın son günü)</span>
-        </label>
-      )}
-
-      <div className="notif-rec-row">
-        <span className="notif-rec-label">Bitiş</span>
-        <div className="notif-mode sm" role="radiogroup" aria-label="Bitiş">
-          {[
-            ["never", "Yok"],
-            ["until", "Tarihte"],
-            ["count", "Gönderim sayısı"],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="radio"
-              aria-checked={rec.end === key}
-              className={rec.end === key ? "on" : ""}
-              onClick={() => set("end")(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {rec.end === "until" && (
-          <input
-            className="notif-input notif-rec-auto"
-            type="date"
-            min={tomorrow}
-            value={rec.until}
-            onChange={(e) => set("until")(e.target.value)}
-          />
+          </ul>
         )}
-        {rec.end === "count" && (
-          <label className="notif-rec-inline">
-            <input
-              className="notif-input notif-rec-num"
-              type="number"
-              min={1}
-              max={1000}
-              value={rec.count}
-              onChange={(e) => set("count")(e.target.value)}
-            />
-            <span>gönderimden sonra</span>
-          </label>
-        )}
-      </div>
-
-      <div className="notif-runs" aria-live="polite">
-        <b>{describeRecurrence(buildRecurrence(rec))}</b>
-        {preview === null ? (
-          <span className="notif-runs-dim">Sonraki gönderimler hesaplanıyor…</span>
-        ) : preview.error ? (
-          <span className="notif-runs-err">{preview.error}</span>
-        ) : preview.runs.length === 0 ? (
-          <span className="notif-runs-err">Bu kurala göre ileride gönderim yok.</span>
-        ) : (
-          <>
-            <span className="notif-runs-dim">Sonraki gönderimler:</span>
-            <ol>
-              {preview.runs.map((t) => (
-                <li key={t}>{fmtLong(t)}</li>
-              ))}
-            </ol>
-          </>
-        )}
+        {q.trim().length >= 2 && !searching && results.length === 0 && <p className="hint">Sonuç yok.</p>}
       </div>
     </div>
   );

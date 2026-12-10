@@ -1,0 +1,80 @@
+/* =============================================================================
+   Anasayfa İçeriği — Serenity ekleri (ct-* temel stilleri styles.css'te).
+   Koordinat'ta olmayan alanlar: açılır liste, renk seçici, hazır görseller,
+   salt okunur form, öneri önizlemesi.
+   ============================================================================= */
+
+.ct-fieldset {
+  border: 0; padding: 0; margin: 0; min-width: 0;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.ct-fieldset:disabled .ct-new-switch { cursor: default; opacity: 0.75; }
+
+.ct-field select {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--inset); color: var(--ink); font-size: 14px; font-family: inherit; box-sizing: border-box;
+}
+.ct-field select:focus { outline: none; border-color: var(--accent); }
+.ct-field select:disabled { opacity: 0.7; }
+
+/* Renk: kutu + #RRGGBB */
+.ct-colors { display: flex; gap: 10px; flex-wrap: wrap; }
+.ct-color { display: flex; align-items: center; gap: 6px; }
+.ct-field .ct-color input[type="color"] {
+  flex: none; width: 42px; height: 40px; padding: 3px; cursor: pointer;
+}
+.ct-field .ct-color input:not([type="color"]) { width: 110px; font-variant-numeric: tabular-nums; }
+
+/* Hazır (uygulamaya gömülü) görseller */
+.ct-appimg {
+  border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; background: var(--inset);
+}
+.ct-appimg summary {
+  cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--dim);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.ct-appimg-on {
+  font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+  background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink);
+}
+.ct-appimg-group { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.ct-appimg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
+.ct-appimg-opt {
+  aspect-ratio: 1; border-radius: 9px; border: 2px solid transparent; cursor: pointer;
+  background-color: var(--line); background-size: cover; background-position: center;
+}
+.ct-appimg-opt:hover { border-color: rgba(var(--accent-rgb), 0.5); }
+.ct-appimg-opt.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.3); }
+.ct-appimg-opt:disabled { cursor: default; }
+
+/* Kart durumları */
+.ct-tile.ct-off .ct-thumb, .ct-tile.ct-off .ct-ann-ic { opacity: 0.55; }
+.ct-thumb-missing.soft { color: rgba(255, 255, 255, 0.92); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+.ct-ann-img { background-size: cover; background-position: center; }
+
+/* Hikâye görseli yuvarlak */
+.ct-round .ct-img { border-radius: 999px; }
+.ct-round .ct-img-actions { left: 50%; right: auto; transform: translateX(-50%); }
+
+.ct-tags .chip:disabled { opacity: 0.4; cursor: default; }
+
+/* "Denediniz mi?" önizlemesi */
+.ct-pick-preview {
+  display: flex; align-items: center; gap: 12px; padding: 12px; max-width: 340px;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--inset);
+}
+.ct-pick-img {
+  flex: none; width: 64px; height: 64px; border-radius: 12px;
+  background-size: cover; background-position: center;
+}
+.ct-pick-preview > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ct-pick-preview small { font-size: 11px; font-weight: 700; color: var(--accent-ink); text-transform: uppercase; letter-spacing: 0.4px; }
+.ct-pick-preview b { font-size: 14px; color: var(--white); }
+.ct-pick-preview span span { font-size: 12px; color: var(--dim); }
+
+/* Journal düzenleyicisi: salt okunur */
+.bl-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+/* Ürünler sekmesinin alt bölümleri — Koordinat'ın st-subtabs düzeni; kaydedilmemiş nokta */
+.ct-subtabs { margin-top: -4px; margin-bottom: 14px; }
+.ct-subtabs .st-subtab { display: inline-flex; align-items: center; gap: 6px; }

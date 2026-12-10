@@ -1,0 +1,31 @@
+/* Seviyeler & Rozetler (Serenity ekleri) — Koordinat Seviye İndirimleri diliyle.
+   Yalnız token renkleri kullanılır. */
+
+/* Koordinat'taki "Renk" hücresinin yerinde: Aktif anahtarı */
+.lv-active-cell { display: flex; flex-direction: column; align-items: flex-start; }
+.lv-active-cell .switch { margin: 8px 0; }
+
+/* Ölçüt seçimi alan genişliğinde */
+.tier-row .field .filter-select { width: 100%; padding: 11px 13px; border-radius: 11px; font-size: 15px; }
+
+/* Pasif kayıt soluk görünür */
+.tier-row.lv-off { opacity: 0.62; }
+.tier-step.lv-off { opacity: 0.5; }
+
+/* Önizleme şeridinde ayrıcalık metni tek satır */
+.tier-step .lv-perk { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Simge seçicide listede olmayan (uygulamadan gelen) ikon adı */
+.icon-opt .icon-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Rozetler bölümü başlığı */
+.lv-section-head { margin-top: 26px; }
+.lv-section-head .page-sub { margin-top: 4px; }
+
+/* Seviye rengi: Serenity'de seviye rengi tutulmaz → sıraya göre marka paleti */
+.lv-c0 { background: var(--accent-hover); }
+.lv-c1 { background: var(--brand); }
+.lv-c2 { background: var(--accent-on-dark); }
+.lv-c3 { background: var(--brand-deep); }
+.lv-c4 { background: var(--warn); }
+.lv-badge { background: rgba(var(--accent-rgb), 0.14); }

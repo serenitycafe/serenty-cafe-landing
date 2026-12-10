@@ -1,88 +1,83 @@
 // =============================================================================
-// pushTargets — bildirim "Hedef ekran" seçicisinin kataloğu
+// pushTargets — bildirim "Dokununca açılacak ekran" seçicisinin kataloğu (Serenity)
 // =============================================================================
-// Bildirime dokununca açılacak uygulama ekranı. Üretilen yol uygulamanın
-// allowlist'ine uymak ZORUNDA: config/pushRoutes.js (uygulama) ve
-// supabase/functions/_shared/push.ts (sunucu, uymayanı reddeder). Yeni hedef
-// eklerken üçünü birlikte güncelle.
+// Bildirime dokununca açılacak uygulama ekranı (notifications.href). Üretilen
+// yol iki kurala uymak ZORUNDA:
+//   • public.valid_href (sunucu, CHECK kısıtı): ^/[A-Za-z0-9/_?=&\-\[\]]*$
+//   • uygulama src/app/_layout.js safeHref: push verisindeki href'te '?' YOK
+//     → sorgu parametreli hedef eklenmez, yalnız düz yol.
+// Rotalar uygulamanın Expo Router dosyalarıdır (src/app/*). Yeni ekran
+// eklenirse burayı da güncelle.
 //
-// "Bildirim detayı" (boş yol) varsayılan: bildirim, uygulamadaki Bildirimler
-// ekranında görsel + tam metinle açılır — kampanya detayı için en uygunu.
+// "Bildirim detayı" (boş yol) varsayılan: href null kalır, send-notification
+// '/notifications' gönderir — bildirim, Bildirimler ekranında görsel + tam
+// metinle açılır.
 // -----------------------------------------------------------------------------
 
-export const GAME_OPTIONS = [
-  ["parrot", "Papağan", "/games/parrot"],
-  ["piano", "Piyano", "/games/piano"],
-  ["jungle", "Orman Koşusu", "/games/jungle-run"],
-  ["blast", "Çekirdek Patlaması", "/games/bean-blast"],
-  ["ninja", "Barista Ninja", "/games/barista-ninja"],
-  ["hit", "Kahve Hit", "/games/kahve-hit"],
-  ["blok", "Blok Fırtınası", "/games/blok-firtinasi"],
-  ["savas", "Kahve Savaşları", "/games/kahve-savaslari"],
-];
-
-// param: ek bilgi isteyen hedefler → { kind: "slug" | "game", label, optional? }
+// param: ek bilgi isteyen hedefler → { kind: "record", table, labelField, label }
+// (kampanya / ürün / oyun / yazı kaydı seçilir; yol = prefix + kayıt id'si).
 export const PUSH_TARGETS = [
-  { key: "detail", label: "Bildirim detayı (varsayılan · kampanya detayı)", path: "" },
-  { key: "home", label: "Ana sayfa", path: "/(tabs)" },
-  { key: "card", label: "Dijital müdavim kartı", path: "/(modals)/settings" },
-  { key: "gifts", label: "Hediyelerim (ücretsiz kahveler)", path: "/(modals)/free-coffees" },
-  { key: "campaigns", label: "Kampanyalar (ana sayfa)", path: "/(tabs)" },
-  { key: "qr", label: "QR okut", path: "/(tabs)/qr" },
-  { key: "history", label: "Kahve geçmişi", path: "/(modals)/coffee-history" },
-  { key: "products", label: "Ürünler / menü", path: "/(modals)/products" },
-  { key: "achievements", label: "Başarımlar", path: "/(modals)/achievements" },
-  { key: "invite", label: "Arkadaşını davet et", path: "/(modals)/invite" },
-  { key: "games", label: "Oyunlar", path: "/games" },
-  { key: "game", label: "Belirli oyun", param: { kind: "game", label: "Oyun" } },
-  { key: "championship", label: "Şampiyona (Blok Fırtınası)", path: "/games/blok-firtinasi" },
+  { key: "detail", label: "Bildirim detayı (varsayılan · Bildirimler ekranı)", path: "" },
+  { key: "home", label: "Ana sayfa", path: "/" },
+  { key: "scan", label: "QR okut (yaprak / ücretsiz kahve)", path: "/scan" },
+  { key: "rewards", label: "Ödüllerim (ücretsiz kahveler, kuponlar)", path: "/rewards" },
+  { key: "history", label: "Kahve geçmişi", path: "/history" },
+  { key: "gift", label: "Kahve hediye et", path: "/gift" },
+  { key: "menu", label: "Menü", path: "/menu" },
   {
-    key: "leaderboard",
-    label: "Liderlik tablosu",
-    path: "/games/leaderboard",
-    param: { kind: "game", label: "Oyun (opsiyonel)", optional: true },
+    key: "product",
+    label: "Belirli ürün",
+    prefix: "/product/",
+    param: { kind: "record", table: "products", labelField: "name", label: "Ürün" },
   },
-  { key: "fal", label: "Fal", path: "/fal" },
-  { key: "coffee_fal", label: "Kahve falı", path: "/fal/coffee/welcome" },
-  { key: "tarot", label: "Tarot", path: "/fal/tarot/welcome" },
-  { key: "blog", label: "Blog", path: "/blog" },
-  { key: "blog_post", label: "Blog yazısı", param: { kind: "slug", label: "Yazının adresi (slug)" } },
-  { key: "url", label: "Web sayfası (https://)", param: { kind: "url", label: "Bağlantı" } },
+  {
+    key: "campaign",
+    label: "Belirli kampanya",
+    prefix: "/campaign/",
+    param: { kind: "record", table: "campaigns", labelField: "title", label: "Kampanya" },
+  },
+  { key: "achievements", label: "Rozetler & seviyeler", path: "/achievements" },
+  { key: "wheel", label: "Günün Çarkı", path: "/wheel" },
+  { key: "games", label: "Oyunlar", path: "/games" },
+  {
+    key: "game",
+    label: "Belirli oyun",
+    prefix: "/game/",
+    param: { kind: "record", table: "games", labelField: "name", label: "Oyun" },
+  },
+  { key: "leaderboard", label: "Liderlik tablosu", path: "/leaderboard" },
+  {
+    key: "blog_post",
+    label: "Journal yazısı",
+    prefix: "/blog/",
+    param: { kind: "record", table: "posts", labelField: "title", label: "Yazı" },
+  },
+  { key: "invite", label: "Arkadaşını davet et", path: "/invite" },
+  { key: "feedback", label: "Görüş & öneri", path: "/feedback" },
 ];
 
-const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
+// Kayıt kimlikleri (campaigns/products/posts/games.id) ^[a-z0-9-]{2,60}$
+const ID_RE = /^[a-z0-9-]{2,60}$/;
 
-/** Seçim → launchUrl (sunucuya giden). Geçersizse { error }. */
+/** Seçim → href (notifications.href). Geçersizse { error }. */
 export function buildLaunchUrl(key, param) {
   const t = PUSH_TARGETS.find((x) => x.key === key) || PUSH_TARGETS[0];
   const v = String(param || "").trim();
-  switch (t.key) {
-    case "game": {
-      const g = GAME_OPTIONS.find((x) => x[0] === v);
-      return g ? { url: g[2] } : { error: "Oyun seç" };
-    }
-    case "leaderboard":
-      return { url: v && GAME_OPTIONS.some((x) => x[0] === v) ? `${t.path}?game=${v}` : t.path };
-    case "blog_post":
-      return SLUG_RE.test(v) ? { url: `/blog/${v}` } : { error: "Geçerli bir blog adresi (slug) yaz" };
-    case "url":
-      return /^https:\/\/[^\s]+$/i.test(v) ? { url: v } : { error: "https:// ile başlayan bir bağlantı yaz" };
-    default:
-      return { url: t.path };
+  if (t.param?.kind === "record") {
+    return ID_RE.test(v) ? { url: t.prefix + v } : { error: `${t.param.label} seç` };
   }
+  return { url: t.path };
 }
 
-/** Kayıtlı launchUrl → seçici durumu (taslak / plan / geçmişten kopyala). */
+/** Kayıtlı href → seçici durumu (taslak / plan / geçmişten kopyala). */
 export function parseLaunchUrl(url) {
   const u = String(url || "").trim();
-  if (!u) return { key: "detail", param: "" };
-  if (/^https:\/\//i.test(u)) return { key: "url", param: u };
-  const blog = u.match(/^\/blog\/([^/?]+)$/);
-  if (blog) return { key: "blog_post", param: blog[1] };
-  const lb = u.match(/^\/games\/leaderboard(?:\?game=([a-z]+))?$/);
-  if (lb) return { key: "leaderboard", param: lb[1] || "" };
-  const game = GAME_OPTIONS.find((g) => g[2] === u);
-  if (game && game[0] !== "blok") return { key: "game", param: game[0] };
-  const t = PUSH_TARGETS.find((x) => x.path && x.path === u && !x.param);
-  return t ? { key: t.key, param: "" } : { key: "url", param: u };
+  if (!u || u === "/notifications") return { key: "detail", param: "" };
+  const rec = PUSH_TARGETS.find((x) => x.prefix && u.startsWith(x.prefix));
+  if (rec) return { key: rec.key, param: u.slice(rec.prefix.length) };
+  const t = PUSH_TARGETS.find((x) => x.path && x.path === u);
+  if (t) return { key: t.key, param: "" };
+  // Eski/özel yol (ör. /rewards?tab=…): katalogda yok → ana ekran seçili kalmasın,
+  // varsayılana düşülür ve kullanıcı yeniden seçer.
+  return { key: "detail", param: "" };
 }

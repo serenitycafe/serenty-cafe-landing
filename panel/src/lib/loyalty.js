@@ -1,143 +1,106 @@
 // =============================================================================
-// Sadakat kartı ayarları — kasa paneli tarafı
+// Huzur Kartı (sadakat) ayarları — kasa paneli tarafı (Serenity)
 // =============================================================================
-// EŞİK VE ÖDÜL PANELDEN SERBESTÇE AYARLANIR (Ayarlar → Sadakat):
+// Kaynak: app_settings (key → value jsonb). Ayarlar → Sadakat & Kampanya:
 //
-//   stamps_per_card → kart dolması için kaç kahve  (1…50)
-//   free_per_card   → kart dolunca kaç bedava kahve (1…10)
+//   loyalty.stamp_goal        → kart kaç yaprakla dolar (1…50, varsayılan 8)
+//   loyalty.welcome_stamps    → yeni üyeye hoş geldin yaprağı (0…10)
+//   loyalty.max_stamps_per_qr → tek QR okutmada en fazla yaprak (1…10)
+//   loyalty.max_qr_per_day    → müşteri başı günlük en fazla okutma (1…100)
+//   loyalty.qr_ttl_seconds    → kasa QR geçerlilik süresi (30…900 sn)
+//   referral.reward_stamps    → davet ödülü, iki tarafa (0…10; 0 = kapalı)
+//   referral.window_days      → davet kodu girme süresi (1…90 gün)
+//   gift.enabled              → ücretsiz kahveyi arkadaşa hediye etme
+//   loyalty.birthday_notification → doğum günü kutlama bildirimi
 //
-// Ayar kaynağı: app_settings → section 'loyalty_v2', örn.
-//   {"enabled": true, "stamps_per_card": 8, "free_per_card": 1}
-//
-// `enabled` ARTIK EŞİĞİ BELİRLEMİYOR — yalnızca ÇOKLU OKUTMAYI (kasada adet
-// girişi) açıp kapatıyor. Eşik ayrı bir sayı olduğu için "8 kahve ama tek tek
-// okut" gibi bir yapılandırma da mümkün.
-//
-// ⚠️ SAYI YOKSA SABİT 5'E DÜŞÜLÜR — çoklu okutma bayrağından BAĞIMSIZ.
-// (Eski yedek `enabled ? 10 : 5` idi ve iki ayarı birbirine bağlıyordu;
-// bkz. supabase/loyalty_decouple_bulk_from_threshold.sql.) Sunucudaki
-// stamps_per_card() ve mobil getAppSettings aynı yedeği kullanıyor.
-//
-// Sunucu kaynağı: supabase/loyalty_custom_threshold.sql
-//   • stamps_per_card()       → ayardan okur
-//   • free_per_card()         → ayardan okur
-//   • max_coffees_per_scan()  → 1 | 20 (enabled bayrağına bağlı)
+// Kart dolunca HER ZAMAN 1 ücretsiz kahve verilir (sunucu: _add_stamps).
+// Sunucu varsayılanları: serentycafe-app/supabase/migrations (setting_int …).
 // -----------------------------------------------------------------------------
 
-/** Ayar hiç okunamadığında kullanılacak değerler (eski sistem). */
+import { STAMP_GOAL } from "./supabase";
+
+/** Ayar hiç okunamadığında kullanılacak değerler (sunucu varsayılanlarıyla AYNI). */
 export const LEGACY = {
-  stampsPerCard: 5,
+  stampsPerCard: STAMP_GOAL,
   freePerCard: 1,
-  maxCoffeesPerScan: 1, // 1 = çoklu okutma yok
-  // Davet ödülü eklenmeden önce kaydedilmiş satırlarda bu alan YOK; sunucu da
-  // (referral_stamps()) aynı varsayılana düşüyor — panel ile mobil ayrışmasın.
+  maxCoffeesPerScan: 10,
+  welcomeStamps: 0,
+  maxQrPerDay: 10,
+  qrTtlSeconds: 120,
   referralStamps: 1,
-  referralMaxStamps: 10,
+  referralWindowDays: 14,
+  giftEnabled: true,
+  birthdayNotification: true,
 };
 
 /** Panelde girilebilecek sınırlar — sunucudaki kontrolle AYNI. */
 export const LIMITS = {
   stampsPerCard: { min: 1, max: 50 },
-  freePerCard: { min: 1, max: 10 },
-  // Davet başına verilecek damga. min 0 = ödülü KAPAT (diğer ikisinin aksine:
-  // kart eşiği 0 olamaz ama davet ödülü kapatılabilir olmalı).
-  // Sunucu: supabase/referral_stamp_reward.sql → referral_stamps()
+  welcomeStamps: { min: 0, max: 10 },
+  maxStampsPerQr: { min: 1, max: 10 },
+  maxQrPerDay: { min: 1, max: 100 },
+  qrTtlSeconds: { min: 30, max: 900 },
+  // 0 = davet ödülü kapalı (kod yine bağlanır).
   referralStamps: { min: 0, max: 10 },
-  // Bir kullanıcının davetlerden kazanabileceği TOPLAM damga tavanı.
-  // 0 = sınırsız. İstismar koruması (supabase/referral_antifraud.sql).
-  referralMaxStamps: { min: 0, max: 1000 },
+  referralWindowDays: { min: 1, max: 90 },
 };
 
-/** Çoklu okutma açıkken tek okutmada basılabilecek en fazla damga. */
-export const MAX_BULK_SCAN = 20;
+/** Tek okutmada basılabilecek en fazla yaprak (sunucu: least(10, max_stamps_per_qr)). */
+export const MAX_BULK_SCAN = 10;
 
-/**
- * Sayıyı güvenli aralığa çeker. Geçersiz/boş girdi → fallback.
- *
- * Panelde anlık geri bildirim için; sunucu da aynı aralığı uyguluyor.
- */
+/** Sayıyı güvenli aralığa çeker. Geçersiz/boş girdi → fallback. */
 export function clampSetting(v, { min, max }, fallback) {
+  if (v === null || v === undefined || v === "") return fallback;
   const n = Math.floor(Number(v));
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
 }
 
+const bool = (v, fallback) => (v === true || v === false ? v : fallback);
+
 /**
- * Panel ayar haritasından sadakat yapılandırmasını çıkarır.
+ * Ayar haritasından sadakat yapılandırmasını çıkarır.
  *
- * @param settingsMap `app_settings` satırlarının {section: value} haritası
- *   (bkz. SettingsPanel'in yüklediği yapı). null/eksik → eski sistem.
+ * @param map `{ "loyalty.stamp_goal": 8, … }` (app_settings key → value).
+ *   Geriye dönük: `{ loyalty_v2: { stamps_per_card, … } }` biçimi de okunur.
  */
-export function loyaltyConfig(settingsMap) {
-  const raw = settingsMap?.loyalty_v2;
-  const bulkEnabled = raw?.enabled === true;
+export function loyaltyConfig(map) {
+  const m = map || {};
+  const v2 = m.loyalty_v2 && typeof m.loyalty_v2 === "object" ? m.loyalty_v2 : {};
+  const pick = (key, alt) => (m[key] !== undefined ? m[key] : alt);
 
-  // Eşik: panelden gelen sayı ("Kaç kahve alınsın?").
-  //
-  // ⚠️ YEDEK ÇOKLU OKUTMADAN BAĞIMSIZ. Eskiden `bulkEnabled ? 10 : 5` idi:
-  // sayı okunamadığı an çoklu okutmayı AÇMAK eşiği sessizce 10'a çıkarıyor,
-  // panelde "5" yazsa bile mobilde 10 damga görünüyordu. İki ayarın mantıksal
-  // bağı yok (bağ tarihseldi: `enabled` bir dönem "5 mi 10 mu" anahtarıydı).
-  // Sunucu ve mobil taraf da aynı şekilde düzeltildi — üçü ayrışamaz.
-  const stampsPerCard = clampSetting(
-    raw?.stamps_per_card,
-    LIMITS.stampsPerCard,
-    LEGACY.stampsPerCard
+  const stampsPerCard = clampSetting(pick("loyalty.stamp_goal", v2.stamps_per_card), LIMITS.stampsPerCard, LEGACY.stampsPerCard);
+  const maxCoffeesPerScan = clampSetting(
+    pick("loyalty.max_stamps_per_qr", v2.max_stamps_per_qr),
+    LIMITS.maxStampsPerQr,
+    LEGACY.maxCoffeesPerScan,
   );
-
-  const freePerCard = clampSetting(
-    raw?.free_per_card,
-    LIMITS.freePerCard,
-    LEGACY.freePerCard
-  );
-
-  // Davet başına damga. 0 geçerli bir değer (ödül kapalı) — bu yüzden
-  // clampSetting'in fallback'i yalnızca alan YOKSA/bozuksa devreye girer.
-  const referralStamps = clampSetting(
-    raw?.referral_stamps,
-    LIMITS.referralStamps,
-    LEGACY.referralStamps
-  );
-
-  // Tavan. 0 = sınırsız, bu yüzden fallback yalnızca alan yoksa devreye girer.
-  const referralMaxStamps = clampSetting(
-    raw?.referral_max_stamps,
-    LIMITS.referralMaxStamps,
-    LEGACY.referralMaxStamps
-  );
-
-  const maxCoffeesPerScan = bulkEnabled ? MAX_BULK_SCAN : 1;
 
   return {
-    /** Çoklu okutma açık mı? Arayüz buna göre adet girişini gösterir/gizler. */
-    enabled: bulkEnabled,
+    /** Çoklu okutma açık mı (tek okutmada 1'den fazla yaprak)? */
+    enabled: maxCoffeesPerScan > 1,
+    bulkEnabled: maxCoffeesPerScan > 1,
     stampsPerCard,
-    freePerCard,
-    referralStamps,
-    referralMaxStamps,
+    freePerCard: 1,
     maxCoffeesPerScan,
-    bulkEnabled: bulkEnabled && maxCoffeesPerScan > 1,
+    welcomeStamps: clampSetting(m["loyalty.welcome_stamps"], LIMITS.welcomeStamps, LEGACY.welcomeStamps),
+    maxQrPerDay: clampSetting(m["loyalty.max_qr_per_day"], LIMITS.maxQrPerDay, LEGACY.maxQrPerDay),
+    qrTtlSeconds: clampSetting(m["loyalty.qr_ttl_seconds"], LIMITS.qrTtlSeconds, LEGACY.qrTtlSeconds),
+    referralStamps: clampSetting(pick("referral.reward_stamps", v2.referral_stamps), LIMITS.referralStamps, LEGACY.referralStamps),
+    referralWindowDays: clampSetting(m["referral.window_days"], LIMITS.referralWindowDays, LEGACY.referralWindowDays),
+    giftEnabled: bool(m["gift.enabled"], LEGACY.giftEnabled),
+    birthdayNotification: bool(m["loyalty.birthday_notification"], LEGACY.birthdayNotification),
   };
 }
 
-/**
- * Adedi geçerli aralığa çeker: 1 … max.
- *
- * Boş/harf/negatif girişte 1'e düşer. Sunucu da aynı kırpmayı yapıyor;
- * buradaki kontrol garsona anında doğru sayıyı göstermek için.
- */
+/** Adedi geçerli aralığa çeker: 1 … max. */
 export function clampCount(v, max) {
   const n = Math.floor(Number(v));
   if (!Number.isFinite(n)) return 1;
   return Math.max(1, Math.min(n, Math.max(1, max)));
 }
 
-/**
- * "8 kahve alana 9. kahve bedava" gibi insan okunur özet üretir.
- *
- * Ödül 1'den büyükse sıralı ifade ("9. kahve") anlamsızlaşır — o yüzden
- * çoğul biçime geçiyoruz ("sonraki 2 kahve bedava").
- */
+/** "8 kahve alana 9. kahve bedava" gibi insan okunur özet. */
 export function loyaltySummary(stampsPerCard, freePerCard = 1) {
   if (freePerCard > 1) {
     return `${stampsPerCard} kahve alana sonraki ${freePerCard} kahve bedava`;

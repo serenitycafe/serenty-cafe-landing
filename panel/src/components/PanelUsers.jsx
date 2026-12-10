@@ -1,18 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { supabase } from "../lib/supabase";
-import { PANEL_MODULES } from "../lib/panelAccess";
+import { errText, invokeFn, rpc } from "../lib/api";
+import { PANEL_MODULES, usePanelAccess } from "../lib/panelAccess";
 import { emailError, normalizeEmail } from "../lib/email";
 import { Check, Eye, EyeOff, KeyRound, Lock, Pencil, ShieldCheck, Sparkles, Trash2, UserCog, UserMinus, X } from "lucide-react";
 import { useToast } from "./Toast.jsx";
 
-// Ayarlar > Panel Kullanıcıları — kasa paneline giriş yapacak hesaplar.
-// Yalnız YÖNETİCİ görür. Hesap açma / şifre / yetki işlemleri Edge Function
-// `panel-users` üzerinden (auth kullanıcısı yalnız service_role ile açılır).
-// Yetkinin asıl uygulaması sunucuda: supabase/panel_users.sql.
+// Ayarlar > Panel Kullanıcıları — yönetim paneline giriş yapacak hesaplar.
+// Yalnız YÖNETİCİ görür. Serenity sunucusu:
+//   panel_users_list()                     → liste (yalnız yönetici)
+//   functions/panel-users                  → create / reset_password / delete_user
+//   admin_set_user_role(p_user, p_role)    → rol (customer = panelden kaldır)
+//   admin_set_permissions(p_user, p_perms) → personelin modül yetkileri
 //   Yönetici → tüm modüller + bu ekran
 //   Personel → modül başına Yok / Görüntüle / Düzenle
+// Koordinat'taki personel hedefleri ve ücret/prim bölümleri Serenity'de
+// karşılığı olmadığı için yok; ad/soyad sonradan değiştirilemez (sunucu izin vermez).
 
-const MIN_PASSWORD = 8;
+// Şifre kuralı (panel-users edge function ile AYNI): ≥10 karakter, büyük + küçük harf + rakam.
+const MIN_PASSWORD = 10;
+const PW_RULE = `En az ${MIN_PASSWORD} karakter; büyük harf, küçük harf ve rakam`;
+const pwOk = (p) => p.length >= MIN_PASSWORD && /[A-ZÇĞİÖŞÜ]/.test(p) && /[a-zçğıöşü]/.test(p) && /\d/.test(p);
 // Modülün verilebilecek en yüksek seviyesi (salt görüntüleme sayfasına "edit" verilmez).
 const levelFor = (m, level) => (level === "edit" && !m.editable ? "view" : level);
 const LEVELS = [
@@ -29,98 +36,46 @@ const MODULE_GROUPS = PANEL_MODULES.reduce((acc, m) => {
   return acc;
 }, []);
 
-// Edge Function hatasında sunucunun Türkçe mesajını (ve kodunu) çıkar.
-async function callPanelUsers(body) {
-  const { data, error } = await supabase.functions.invoke("panel-users", { body });
-  if (error) {
-    let j = null;
-    try {
-      j = await error.context?.json?.();
-    } catch {
-      /* gövde JSON değil */
-    }
-    const e = new Error(j?.message || error.message);
-    e.code = j?.code;
-    e.existingName = j?.name;
-    e.status = error.context?.status;
-    throw e;
-  }
-  if (data?.success === false) throw new Error(data.message || "İşlem başarısız");
-  return data;
-}
+// Edge Function — sunucunun Türkçe mesajı ApiError olarak gelir (lib/api invokeFn).
+const PU_CODES = {
+  exists: "Bu e-posta ile kayıtlı bir hesap zaten var.",
+  not_found: "Bu kullanıcı artık yok.",
+  self: "Bu işlemi kendi hesabına uygulayamazsın.",
+};
+const callPanelUsers = (body) => invokeFn("panel-users", body, PU_CODES);
 
-// Okunabilir, karışmayan karakterlerden rastgele şifre (0/O, 1/l yok).
+// Okunabilir, karışmayan karakterlerden rastgele şifre (0/O, 1/l yok) —
+// kurala uyması garanti: en az bir büyük, bir küçük harf ve bir rakam.
 function generatePassword(len = 12) {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const up = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lo = "abcdefghijkmnpqrstuvwxyz";
+  const dg = "23456789";
+  const chars = up + lo + dg;
   const buf = new Uint32Array(len);
   crypto.getRandomValues(buf);
-  return Array.from(buf, (n) => chars[n % chars.length]).join("");
+  const out = Array.from(buf, (n) => chars[n % chars.length]);
+  const slots = [up, lo, dg];
+  const pos = new Set();
+  slots.forEach((set, i) => {
+    let p = buf[i] % len;
+    while (pos.has(p)) p = (p + 1) % len;
+    pos.add(p);
+    out[p] = set[buf[(i + 3) % len] % set.length];
+  });
+  return out.join("");
 }
 
-const fullName = (u) => [u.first_name, u.last_name].filter(Boolean).join(" ") || "—";
+const fullName = (u) => u.name || "—";
+const splitName = (name) => {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  return parts.length > 1 ? [parts.slice(0, -1).join(" "), parts[parts.length - 1]] : [parts[0] || "", ""];
+};
 
 function formatDate(iso) {
   if (!iso) return "Hiç giriş yapmadı";
   return new Date(iso).toLocaleString("tr-TR", {
     day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
   });
-}
-
-// Personel yeni üye hedefleri (supabase/staff_goals.sql). Ölçüt: kasada
-// kaydolup ilk siparişini o personelin QR'ıyla veren müşteri sayısı (Analiz >
-// Personel'deki "yeni müşteri" ile aynı tanım). Boş alan = o dönem için hedef yok.
-const GOAL_FIELDS = [
-  { key: "day", col: "day_target", label: "Günlük" },
-  { key: "week", col: "week_target", label: "Haftalık" },
-  { key: "month", col: "month_target", label: "Aylık" },
-];
-
-// Ücret + prim (supabase/staff_goals.sql). Personel QR ekranındaki "Aylık Prim
-// ve Ücret Durumu" kartı bunlardan çizilir; kazanç sunucuda hesaplanır.
-// Boş = yok. Eşik boşsa 80 (tablo varsayılanı).
-const PAY_FIELDS = [
-  { key: "fee", col: "fee_per_member" },
-  { key: "bonus", col: "bonus_amount" },
-];
-const DEFAULT_THRESHOLD = 80;
-
-const cleanGoals = (g) => ({
-  ...Object.fromEntries(GOAL_FIELDS.map((f) => [f.key, Number(g[f.key]) > 0 ? Number(g[f.key]) : null])),
-  ...Object.fromEntries(PAY_FIELDS.map((f) => [f.key, g[f.key] !== "" && Number(g[f.key]) >= 0 ? Number(g[f.key]) : null])),
-  threshold: Number(g.threshold) || DEFAULT_THRESHOLD,
-});
-
-const fmtTL = (n) => "₺" + Number(n).toLocaleString("tr-TR", { maximumFractionDigits: 2 });
-
-function goalSummary(g) {
-  const parts = GOAL_FIELDS.filter((f) => g?.[f.key]).map(
-    (f) => `${g[f.key]}/${f.label.toLocaleLowerCase("tr-TR").replace("lık", "").replace("lük", "")}`
-  );
-  return parts.length ? "Hedef: " + parts.join(" · ") : null;
-}
-
-function paySummary(g) {
-  const parts = [];
-  if (g?.fee != null) parts.push(`${fmtTL(g.fee)}/üye`);
-  if (g?.bonus != null) parts.push(`prim ${fmtTL(g.bonus)} (%${g.threshold})`);
-  return parts.length ? parts.join(" · ") : null;
-}
-
-// Hedefi kaydet: hedef + ücret + prim hepsi boşsa satır silinir, değilse upsert.
-async function saveGoals(staffId, goals) {
-  const c = cleanGoals(goals);
-  const row = {
-    ...Object.fromEntries(GOAL_FIELDS.map((f) => [f.col, c[f.key] == null ? null : Math.round(c[f.key])])),
-    ...Object.fromEntries(PAY_FIELDS.map((f) => [f.col, c[f.key]])),
-    bonus_threshold_pct: Math.round(c.threshold),
-  };
-  const empty = [...GOAL_FIELDS, ...PAY_FIELDS].every((f) => row[f.col] == null);
-  const { error } = empty
-    ? await supabase.from("staff_goals").delete().eq("staff_id", staffId)
-    : await supabase
-        .from("staff_goals")
-        .upsert({ staff_id: staffId, ...row, updated_at: new Date().toISOString() }, { onConflict: "staff_id" });
-  if (error) throw new Error("Hedef kaydedilemedi: " + error.message);
 }
 
 function permSummary(u) {
@@ -137,8 +92,8 @@ let listCache = null;
 
 export default function PanelUsers() {
   const toast = useToast();
-  const [users, setUsers] = useState(listCache?.users || []);
-  const [me, setMe] = useState(listCache?.me || null);
+  const me = usePanelAccess()?.id || null;
+  const [users, setUsers] = useState(listCache || []);
   const [loading, setLoading] = useState(!listCache);
   // { mode: "create" } | { mode: "edit", user } | { mode: "password", user }
   const [modal, setModal] = useState(null);
@@ -154,37 +109,13 @@ export default function PanelUsers() {
   async function load() {
     const seq = ++loadSeq.current;
     try {
-      // Tek SQL sorgusu (panel_users_list) — Edge Function'a göre çok daha
-      // hızlı: soğuk başlatma ve kullanıcı başına auth API çağrısı yok.
-      const [{ data: r, error }, { data: goalRows }] = await Promise.all([
-        supabase.rpc("panel_users_list"),
-        supabase
-          .from("staff_goals")
-          .select("staff_id, day_target, week_target, month_target, fee_per_member, bonus_amount, bonus_threshold_pct"),
-      ]);
-      if (error) throw error;
+      // Tek SQL sorgusu (panel_users_list) — Edge Function'a göre çok daha hızlı.
+      const r = await rpc("panel_users_list");
       if (seq !== loadSeq.current) return;
-      const goalsById = new Map(
-        (goalRows || []).map((g) => [
-          g.staff_id,
-          {
-            day: g.day_target,
-            week: g.week_target,
-            month: g.month_target,
-            fee: g.fee_per_member == null ? null : Number(g.fee_per_member),
-            bonus: g.bonus_amount == null ? null : Number(g.bonus_amount),
-            threshold: g.bonus_threshold_pct ?? DEFAULT_THRESHOLD,
-          },
-        ])
-      );
-      listCache = {
-        users: (r?.users || []).map((u) => ({ ...u, goals: goalsById.get(u.id) || null })),
-        me: r?.me || null,
-      };
-      setUsers(listCache.users);
-      setMe(listCache.me);
+      listCache = Array.isArray(r) ? r : [];
+      setUsers(listCache);
     } catch (e) {
-      if (seq === loadSeq.current) toast.error("Panel kullanıcıları alınamadı: " + e.message);
+      if (seq === loadSeq.current) toast.error("Panel kullanıcıları alınamadı: " + errText(e));
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
@@ -204,7 +135,7 @@ export default function PanelUsers() {
   // silinmiş / kaldırılmış) açık pencereyi kapat, durumu söyle, listeyi tazele.
   // true dönerse hata ele alındı demektir.
   function handleGone(e, u) {
-    if (e?.status !== 404) return false;
+    if (e?.code !== "not_found" && e?.code !== "not_staff") return false;
     toast.error(
       `${u ? fullName(u) + " (" + u.email + ")" : "Bu kullanıcı"} artık panel kullanıcısı değil — silinmiş ya da kaldırılmış. Liste yenilendi.`
     );
@@ -222,13 +153,11 @@ export default function PanelUsers() {
     listCache = null; // iyimser liste; tazeleme gelince yeniden yazılır
     setUsers((list) => {
       const prev = list.find((u) => u.id === saved.id);
-      const merged = { last_sign_in_at: null, ...prev, ...saved };
+      const merged = { last_seen_at: null, is_active: true, ...prev, ...saved };
       return prev
         ? list.map((u) => (u.id === saved.id ? merged : u))
         : [...list, merged].sort(
-            (a, b) =>
-              a.role.localeCompare(b.role) ||
-              (a.first_name || "").localeCompare(b.first_name || "", "tr")
+            (a, b) => a.role.localeCompare(b.role) || (a.name || "").localeCompare(b.name || "", "tr")
           );
     });
     load();
@@ -238,7 +167,9 @@ export default function PanelUsers() {
     const { kind, user: u } = confirm;
     setBusyId(u.id);
     try {
-      await callPanelUsers({ action: kind, user_id: u.id });
+      // Kaldır = rolü müşteriye indir (hesap kalır); Sil = hesabı kalıcı sil.
+      if (kind === "delete") await callPanelUsers({ action: "delete_user", user_id: u.id });
+      else await rpc("admin_set_user_role", { p_user: u.id, p_role: "customer" }, PU_CODES);
       // İkisinde de kişi panel listesinden çıkar.
       setUsers((list) => list.filter((x) => x.id !== u.id));
       toast.success(
@@ -248,7 +179,7 @@ export default function PanelUsers() {
       load();
     } catch (e) {
       if (handleGone(e, u)) return;
-      toast.error(e.message);
+      toast.error(errText(e));
     } finally {
       setBusyId(null);
     }
@@ -265,7 +196,7 @@ export default function PanelUsers() {
         </div>
       </div>
       <p className="hint">
-        Kasa paneline giriş yapacak hesaplar. <b>Yönetici</b> her modülü ve bu
+        Yönetim paneline giriş yapacak hesaplar. <b>Yönetici</b> her modülü ve bu
         ekranı yönetir. <b>Personel</b> yalnız izin verilen modülleri görür;
         her modülde <b>görüntüleme</b> ya da <b>düzenleme</b> yetkisi verilir.
         Yetkiler sunucuda uygulanır — menüde görünmeyen bir sayfanın verisine
@@ -280,7 +211,7 @@ export default function PanelUsers() {
                 <th>Kullanıcı</th>
                 <th>Rol</th>
                 <th>Yetkiler</th>
-                <th>Son giriş</th>
+                <th>Son görülme</th>
                 <th className="pu-actions-th" aria-label="İşlemler" />
               </tr>
             </thead>
@@ -306,7 +237,7 @@ export default function PanelUsers() {
                   const self = u.id === me;
                   const busy = busyId === u.id;
                   return (
-                    <tr key={u.id}>
+                    <tr key={u.id} className={u.is_active === false ? "inactive" : ""}>
                       {/* data-label: dar ekranda tablo kart düzenine döner,
                           etiketler oradan gelir (styles.css → .dtable mobil). */}
                       <td className="dt-primary pu-user-cell">
@@ -320,17 +251,13 @@ export default function PanelUsers() {
                         <span className={"pill " + (u.role === "admin" ? "free" : "pu-staff")}>
                           {u.role === "admin" ? "Yönetici" : "Personel"}
                         </span>
+                        {u.is_active === false && <span className="pill passive">Pasif</span>}
                       </td>
                       <td className="pu-perm-cell" data-label="Yetkiler">
                         {permSummary(u)}
-                        {u.role === "staff" && goalSummary(u.goals) && (
-                          <div className="pu-goal-sum">🎯 {goalSummary(u.goals)}</div>
-                        )}
-                        {u.role === "staff" && paySummary(u.goals) && (
-                          <div className="pu-goal-sum">🏆 {paySummary(u.goals)}</div>
-                        )}                      </td>
-                      <td className="dt-sub pu-date-cell" data-label="Son giriş">
-                        {formatDate(u.last_sign_in_at)}
+                      </td>
+                      <td className="dt-sub pu-date-cell" data-label="Son görülme">
+                        {formatDate(u.last_seen_at)}
                       </td>
                       {/* İŞLEMLER TEK SATIR: kısa etiketler; ne yaptığını
                           söyleyen uzun açıklama title'da (üzerine gelince). */}
@@ -340,7 +267,7 @@ export default function PanelUsers() {
                             className="mini-btn"
                             disabled={busy}
                             onClick={() => setModal({ mode: "edit", user: u })}
-                            title="Ad, rol ve yetkileri düzenle"
+                            title="Rol ve yetkileri düzenle"
                           >
                             <Pencil size={13} /> Düzenle
                           </button>
@@ -420,13 +347,13 @@ export default function PanelUsers() {
           </p>
           {confirm.kind === "delete" ? (
             <p>
-              Hesap uygulamadaki tüm verisiyle (damga, bedava kahve vb.) <b>kalıcı olarak</b> silinir.
+              Hesap uygulamadaki tüm verisiyle (yaprak, ücretsiz kahve vb.) <b>kalıcı olarak</b> silinir.
               Bu işlem geri alınamaz. Yalnız panele girişini engellemek istiyorsan
               {" "}<b>Personeli kaldır</b>'ı kullan.
             </p>
           ) : (
             <p>
-              Panele artık giremez. Hesap silinmez; uygulamayı müşteri olarak kullanmaya devam eder.
+              Panele artık giremez. Hesap silinmez; rolü <b>müşteri</b> olur ve uygulamayı kullanmaya devam eder.
               İstersen daha sonra yeniden yetki verebilirsin.
             </p>
           )}
@@ -442,21 +369,14 @@ export default function PanelUsers() {
 function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
   const toast = useToast();
   const editing = !!user;
-  const [firstName, setFirstName] = useState(user?.first_name || "");
-  const [lastName, setLastName] = useState(user?.last_name || "");
+  const [first0, last0] = splitName(user?.name);
+  const [firstName, setFirstName] = useState(first0);
+  const [lastName, setLastName] = useState(last0);
   const [email, setEmail] = useState(user?.email || "");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [role, setRole] = useState(user?.role || "staff");
   // Düzenlenecek şeyi olmayan modülde eski "edit" kaydı görüntülemeye iner.
-  const [goals, setGoals] = useState(() => ({
-    day: user?.goals?.day ?? "",
-    week: user?.goals?.week ?? "",
-    month: user?.goals?.month ?? "",
-    fee: user?.goals?.fee ?? "",
-    bonus: user?.goals?.bonus ?? "",
-    threshold: user?.goals?.threshold ?? DEFAULT_THRESHOLD,
-  }));
   const [perms, setPerms] = useState(() =>
     Object.fromEntries(
       Object.entries(user?.perms || {}).map(([k, v]) => {
@@ -495,65 +415,55 @@ function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
     );
   }
 
-  async function save(attachExisting = false) {
-    if (!firstName.trim()) return toast.error("İsim gir");
+  async function save() {
+    if (!editing && !firstName.trim()) return toast.error("İsim gir");
     // Auth ile AYNI kural + Türkçe İ / görünmez karakter temizliği (lib/email).
     const cleanEmail = normalizeEmail(email);
     if (!editing) {
       const emailMsg = emailError(cleanEmail);
       if (emailMsg) return toast.error(emailMsg);
-      if (!attachExisting && password.length < MIN_PASSWORD)
-        return toast.error(`Şifre en az ${MIN_PASSWORD} karakter olmalı`);
-    } else if (password && password.length < MIN_PASSWORD) {
+      if (!pwOk(password)) return toast.error(`Şifre: ${PW_RULE}`);
+    } else if (password && !pwOk(password)) {
       // Düzenlemede şifre isteğe bağlı: boş = değişmez.
-      return toast.error(`Yeni şifre en az ${MIN_PASSWORD} karakter olmalı`);
+      return toast.error(`Yeni şifre: ${PW_RULE}`);
     }
     if (role === "staff" && permStats.total === 0) return toast.error("En az bir modül yetkisi seç");
-    if (GOAL_FIELDS.some((f) => goals[f.key] !== "" && !(Number(goals[f.key]) > 0)))
-      return toast.error("Hedef 1 veya daha büyük bir sayı olmalı (hedef yoksa boş bırak)");
-    if (PAY_FIELDS.some((f) => goals[f.key] !== "" && !(Number(goals[f.key]) >= 0)))
-      return toast.error("Ücret ve prim 0 veya daha büyük bir tutar olmalı (yoksa boş bırak)");
-    const th = Number(goals.threshold);
-    if (!(th >= 1 && th <= 100)) return toast.error("Prim eşiği %1 ile %100 arasında olmalı");
-    if (goals.bonus !== "" && !(Number(goals.month) > 0))
-      return toast.error("Prim aylık hedefe göre hesaplanır — önce aylık hedef gir");
 
     setBusy(true);
     try {
-      const common = { first_name: firstName, last_name: lastName, role, perms: role === "staff" ? perms : {} };
+      const nextPerms = role === "staff" ? perms : {};
       if (editing) {
-        await callPanelUsers({ action: "update", user_id: user.id, ...common });
-        if (password) await callPanelUsers({ action: "set_password", user_id: user.id, password });
-        if (role === "staff") await saveGoals(user.id, goals);
+        if (role !== user.role) {
+          await rpc("admin_set_user_role", { p_user: user.id, p_role: role }, PU_CODES);
+        }
+        if (role === "staff") {
+          await rpc("admin_set_permissions", { p_user: user.id, p_perms: nextPerms }, PU_CODES);
+        }
+        if (password) await callPanelUsers({ action: "reset_password", user_id: user.id, password });
         toast.success(password ? "Kullanıcı ve şifresi güncellendi" : "Kullanıcı güncellendi");
-        onSaved({ ...common, id: user.id, email: user.email, goals: cleanGoals(goals) });
+        onSaved({ id: user.id, email: user.email, name: user.name, role, perms: nextPerms });
       } else {
         const r = await callPanelUsers({
           action: "create",
           email: cleanEmail,
           password,
-          attach_existing: attachExisting,
-          ...common,
+          first_name: firstName.trim(),
+          last_name: lastName.trim() || null,
+          role,
+          perms: nextPerms,
         });
-        if (role === "staff") await saveGoals(r.user_id, goals);
-        toast.success(
-          r.attached
-            ? "Mevcut hesaba panel yetkisi verildi — kişi kendi şifresiyle giriş yapar"
-            : "Kullanıcı oluşturuldu"
-        );
-        onSaved({ ...common, id: r.user_id, email: cleanEmail, goals: cleanGoals(goals) });
+        toast.success("Kullanıcı oluşturuldu — şifreyi kişiye güvenli bir yoldan ilet");
+        onSaved({
+          id: r.user_id,
+          email: cleanEmail,
+          name: [firstName.trim(), lastName.trim()].filter(Boolean).join(" "),
+          role,
+          perms: nextPerms,
+        });
       }
     } catch (e) {
-      if (e.code === "exists" && !attachExisting) {
-        const who = e.existingName ? ` (${e.existingName})` : "";
-        const ok = window.confirm(
-          `${cleanEmail} uygulamada zaten kayıtlı${who}.\n\nBu hesaba panel yetkisi verilsin mi? Şifresi DEĞİŞMEZ; kişi uygulamadaki mevcut şifresiyle panele girer.`
-        );
-        if (ok) await save(true);
-        return;
-      }
       if (editing && onGone(e, user)) return;
-      toast.error(e.message);
+      toast.error(errText(e));
     } finally {
       setBusy(false);
     }
@@ -598,8 +508,10 @@ function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
                   value={firstName}
                   maxLength={60}
                   placeholder="Ayşe"
+                  disabled={editing}
+                  title={editing ? "Ad değiştirilemez" : ""}
                   onChange={(e) => setFirstName(e.target.value)}
-                  autoFocus
+                  autoFocus={!editing}
                 />
               </div>
               <div className="field">
@@ -609,6 +521,8 @@ function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
                   value={lastName}
                   maxLength={60}
                   placeholder="Yılmaz"
+                  disabled={editing}
+                  title={editing ? "Soyad değiştirilemez" : ""}
                   onChange={(e) => setLastName(e.target.value)}
                 />
               </div>
@@ -625,7 +539,7 @@ function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
                   id="pu-email"
                   type="email"
                   autoComplete="off"
-                  placeholder="ornek@koordinatcoffee.com"
+                  placeholder="ornek@serenitycafetr.com"
                   value={email}
                   disabled={editing}
                   title={editing ? "E-posta değiştirilemez" : ""}
@@ -667,108 +581,6 @@ function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
               />
             </div>
           </section>
-
-          {/* ---- Yeni üye hedefleri (yalnız personel) ---- */}
-          {role === "staff" && (
-            <section className="pu-sec">
-              <h4 className="pu-sec-title">
-                Yeni üye hedefleri
-                <span className="pu-count">isteğe bağlı</span>
-              </h4>
-              <div className="pu-goals">
-                {GOAL_FIELDS.map((f) => (
-                  <div className="field" key={f.key}>
-                    <label htmlFor={"pu-goal-" + f.key}>{f.label}</label>
-                    <div className="pu-goal-input">
-                      <input
-                        id={"pu-goal-" + f.key}
-                        type="number"
-                        inputMode="numeric"
-                        min={1}
-                        placeholder="Hedef yok"
-                        value={goals[f.key]}
-                        onChange={(e) => setGoals((g) => ({ ...g, [f.key]: e.target.value }))}
-                      />
-                      <span>yeni üye</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="modal-note">
-                Uygulamaya kasada kaydolup ilk siparişini bu personelin QR'ıyla veren müşteri sayısı
-                (kayıttan en fazla 10 dk sonra ilk damga). Önceden kaydolmuş müşteri, ücretsiz kahve ve doğum
-                günü sayılmaz. Personel ilerlemesini QR ekranının üstünde görür; boş bırakılan dönem için
-                hedef çıkmaz.
-              </p>
-            </section>
-          )}
-
-          {/* ---- Ücret + prim (yalnız personel) ---- */}
-          {role === "staff" && (
-            <section className="pu-sec">
-              <h4 className="pu-sec-title">
-                Ücret ve prim
-                <span className="pu-count">isteğe bağlı</span>
-              </h4>
-              <div className="pu-goals">
-                <div className="field">
-                  <label htmlFor="pu-fee">Üye başına ücret</label>
-                  <div className="pu-goal-input">
-                    <input
-                      id="pu-fee"
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      step="any"
-                      placeholder="Ücret yok"
-                      value={goals.fee}
-                      onChange={(e) => setGoals((g) => ({ ...g, fee: e.target.value }))}
-                    />
-                    <span>₺ / üye</span>
-                  </div>
-                </div>
-                <div className="field">
-                  <label htmlFor="pu-bonus">Hedef prim tutarı (%100)</label>
-                  <div className="pu-goal-input">
-                    <input
-                      id="pu-bonus"
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      step="any"
-                      placeholder="Prim yok"
-                      value={goals.bonus}
-                      onChange={(e) => setGoals((g) => ({ ...g, bonus: e.target.value }))}
-                    />
-                    <span>₺</span>
-                  </div>
-                </div>
-                <div className="field">
-                  <label htmlFor="pu-threshold">Prim eşiği</label>
-                  <div className="pu-goal-input">
-                    <span>%</span>
-                    <input
-                      id="pu-threshold"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={100}
-                      value={goals.threshold}
-                      onChange={(e) => setGoals((g) => ({ ...g, threshold: e.target.value }))}
-                    />
-                    <span>hedefin</span>
-                  </div>
-                </div>
-              </div>
-              <p className="modal-note">
-                Personel kazandırdığı her yeni üye için ücret alır. Prim <b>oranlıdır</b>: aylık hedefin
-                yüzde kaçına ulaştıysa primin o kadarını biriktirir (en fazla tamamı; ör. hedefin %90'ında
-                primin %90'ı). Biriken prim, hedefin <b>%{Number(goals.threshold) || DEFAULT_THRESHOLD}</b> eşiğine
-                ulaşınca kesinleşir; eşiğin altında yalnız ücret ödenir. Personel bunu QR ekranındaki
-                {" "}<b>Aylık Prim ve Ücret Durumu</b> kartında görür.
-              </p>
-            </section>
-          )}
 
           {/* ---- Modül yetkileri ---- */}
           {role === "admin" ? (
@@ -854,7 +666,7 @@ function UserFormModal({ user, isSelf, onClose, onSaved, onRemove, onGone }) {
             <button className="btn-secondary" onClick={onClose} disabled={busy}>
               Vazgeç
             </button>
-            <button className="btn-primary" disabled={busy} onClick={() => save(false)}>
+            <button className="btn-primary" disabled={busy} onClick={save}>
               {busy ? "Kaydediliyor…" : editing ? "Kaydet" : "Kullanıcıyı Oluştur"}
             </button>
           </div>
@@ -968,7 +780,7 @@ function ConfirmDialog({ title, icon: Icon, danger, confirmLabel, busy, onCancel
 }
 
 function PasswordField({ id, value, onChange, show, onToggleShow, label = "Şifre", optional = false }) {
-  const okLen = value.length >= MIN_PASSWORD;
+  const okLen = pwOk(value);
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
@@ -1009,7 +821,7 @@ function PasswordField({ id, value, onChange, show, onToggleShow, label = "Şifr
           ? "Şifre uygun"
           : optional && !value
             ? "Boş bırakırsan şifre değişmez"
-            : `En az ${MIN_PASSWORD} karakter · ✨ ile güçlü şifre üret`}
+            : `${PW_RULE} · ✨ ile güçlü şifre üret`}
       </span>
     </div>
   );
@@ -1025,15 +837,15 @@ function PasswordModal({ user, onClose, onGone }) {
   const [busy, setBusy] = useState(false);
 
   async function save() {
-    if (password.length < MIN_PASSWORD) return toast.error(`Şifre en az ${MIN_PASSWORD} karakter olmalı`);
+    if (!pwOk(password)) return toast.error(`Şifre: ${PW_RULE}`);
     setBusy(true);
     try {
-      await callPanelUsers({ action: "set_password", user_id: user.id, password });
+      await callPanelUsers({ action: "reset_password", user_id: user.id, password });
       toast.success(`${fullName(user)} için yeni şifre kaydedildi`);
       onClose();
     } catch (e) {
       if (onGone(e, user)) return;
-      toast.error(e.message);
+      toast.error(errText(e));
     } finally {
       setBusy(false);
     }
