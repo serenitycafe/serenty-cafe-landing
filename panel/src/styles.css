@@ -36,7 +36,8 @@
 @font-face { font-family: "Playfair Display"; font-style: italic; font-weight: 500; font-display: swap; src: url("/fonts/playfair-display-latin-500-italic.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 :root {
-  --font: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Koordinat kasa-web ile aynı: sistem yazı tipi (macOS/iOS: SF, Windows: Segoe UI). */
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Koordinat düzeni: panelde tek aile (sans). Playfair yalnız eski referanslar için. */
   --serif: var(--font);
   --display: "Playfair Display", Georgia, "Times New Roman", serif;
@@ -1050,7 +1051,6 @@ body { font-size: 15px; }
 .login h1 { font-family: var(--font); font-weight: 800; font-size: 22px; }
 
 /* Sekmeli sayfa (Hub) */
-.wrap.wide { max-width: 1100px; }
 .hub-body > .wrap { padding: 0; max-width: none; margin: 0; }
 .hub-body .readonly-banner { margin: 0 0 14px; }
 .hub > .readonly-banner { margin: 0 0 14px; }
@@ -1241,6 +1241,160 @@ select option { background: var(--panel); color: var(--ink); }
   .chip, .page-btn { min-height: 42px; }
   input, select, textarea, .search, .filter-select { font-size: 16px; }
 }
+/* =============================================================================
+   KOORDİNAT BİREBİR — kasa-web bileşen ölçüleri (buton, arama, filtre, tablo,
+   hap, istatistik kartı, modal, sayfalama) + genişlik ve duyarlı kırılımlar.
+   Değerler koordinat-app/kasa-web/src/styles.css ile aynıdır; yalnız renk farklı.
+   ============================================================================= */
+
+/* --- İçerik genişliği ---
+   .wrap        formlar/ayarlar: 1080px (Koordinat)
+   .wrap.wide   tablolar ve sekmeli sayfalar: ekrana göre büyür
+                normal PC 1280 · geniş ekran (≥1600) 1440 · çok geniş (≥1920) 1560 */
+.wrap { max-width: 1080px; padding: 28px 24px 60px; }
+.wrap.wide { max-width: 1280px; }
+@media (min-width: 1600px) { .wrap.wide { max-width: 1440px; } }
+@media (min-width: 1920px) { .wrap.wide { max-width: 1560px; } }
+
+/* --- Butonlar --- */
+.btn-primary, .btn-secondary, .btn-danger, .btn-danger-ghost { min-height: 40px; font-size: 14px; gap: 7px; line-height: 1.2; }
+.btn-primary { padding: 10px 18px; border-radius: 12px; font-weight: 700; }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.05); }
+.btn-secondary { padding: 9px 14px; border-radius: 11px; background: var(--inset); font-weight: 600; }
+.btn-secondary:hover:not(:disabled):not(.disabled) { border-color: var(--accent); background: var(--inset); }
+.btn-danger { padding: 10px 18px; border-radius: 12px; }
+.btn-danger-ghost { padding: 9px 14px; border-radius: 11px; }
+.btn-sm { min-height: 32px; padding: 6px 11px; font-size: 12.5px; border-radius: 9px; }
+.mini-btn { font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 9px; background: var(--inset); }
+.mini-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
+.icon-btn { border-radius: 9px; }
+
+/* --- Arama, filtre, araç çubuğu --- */
+.filter-bar { gap: 10px; margin-bottom: 14px; align-items: stretch; }
+.filter-bar > * { min-height: 44px; }
+.search { padding: 11px 14px; border-radius: 12px; font-size: 15px; background: var(--panel); min-height: 44px; }
+.search-box .search { padding-left: 38px; }
+.filter-select { padding: 11px 14px; border-radius: 12px; font-size: 14px; font-weight: 600; background-color: var(--panel); min-height: 44px; }
+.filter-bar .btn-secondary, .filter-bar .btn-primary { min-height: 44px; }
+.result-meta { font-size: 13px; margin-bottom: 10px; }
+.chip { padding: 10px 14px; font-size: 13px; color: var(--dim); }
+.chip:hover:not(:disabled) { border-color: var(--accent); }
+.chip.on, [data-theme="dark"] .chip.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+/* --- Tablolar --- */
+.table-wrap { border-radius: 14px; }
+.card .table-wrap { border-radius: 14px; }
+table.dtable { font-size: 14px; }
+.dtable thead th { padding: 12px 14px; font-size: 12px; letter-spacing: 0.04em; }
+.dtable tbody td { padding: 12px 14px; }
+.dtable.compact tbody td { padding: 9px 12px; }
+.dtable tbody tr.inactive { opacity: 0.5; }
+.dt-name { display: flex; }
+.dt-sub { font-size: 12.5px; }
+.dt-actions { gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: nowrap; }
+.dt-actions-cell { text-align: right; }
+.dt-empty { padding: 26px 14px; }
+td.dt-sub { display: table-cell; margin-top: 0; }
+.dtable td.dt-id { font-weight: 800; color: var(--ink); letter-spacing: 0.04em; white-space: nowrap; width: 1%; }
+.dtable th.actions-th, .dtable td.dt-actions-cell { text-align: right; width: 1%; white-space: nowrap; }
+.filter-bar .icon-only { min-width: 44px; padding: 0 12px; }
+/* Ana sütun (ad + alt satır) daralmasın; sığmayan tablo yatay kayar */
+.dtable td.dt-primary { min-width: 220px; }
+.dtable td.dt-primary .dt-sub { overflow-wrap: normal; word-break: normal; }
+table.dtable { min-width: 720px; }
+table.dtable.compact { min-width: 0; }
+.pill { font-size: 11px; padding: 2px 8px; gap: 4px; line-height: 1.5; }
+
+/* --- Kartlar (Koordinat .content-section) --- */
+.card { border-radius: 18px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 12px var(--shadow); }
+.card-head { align-items: center; gap: 10px; padding-bottom: 14px; margin: 0 0 16px; }
+.card-head h2 { font-size: 17px; font-weight: 800; letter-spacing: -0.01em; color: var(--white); }
+.card-sub { font-size: 13px; }
+.card-actions { gap: 8px; }
+/* Kart içi alt bölüm (Koordinat .settings-card) */
+.sub-fieldset { background: var(--inset); border-radius: 14px; padding: 18px; }
+
+/* --- İstatistik kartları --- */
+.stat-cards { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.stat-card { border-radius: 16px; padding: 18px 16px; gap: 4px; }
+.stat-card-val, .stat-value { font-size: 30px; }
+
+/* --- Modal (Koordinat: tek gövde, ayraçsız, 22px iç boşluk) --- */
+.modal { border-radius: 18px; }
+.modal-head, .drawer-head { align-items: center; padding: 22px 22px 6px; border-bottom: none; }
+.modal-head h2, .modal-head h3, .drawer-head h2, .drawer-head h3 { font-size: 17px; font-weight: 800; }
+.modal-sub { font-size: 14px; }
+.modal-body { padding: 14px 22px 4px; gap: 18px; }
+.modal-foot, .drawer-foot { padding: 18px 22px 22px; border-top: none; gap: 10px; }
+
+/* --- Sayfalama --- */
+.pagination { margin-top: 20px; }
+.page-btn:hover:not(:disabled) { border-color: var(--accent); }
+
+/* --- Hub sekmeleri: dar ekranda kaydırılabilir, uçta solma --- */
+.rv-tabs.st-tabs { -webkit-overflow-scrolling: touch; }
+
+/* ---------- Duyarlı kırılımlar ---------- */
+/* Tablet yatay / küçük dizüstü (sidebar açıkken içerik dar) */
+@media (max-width: 1280px) and (min-width: 861px) {
+  .wrap { padding: 24px 20px 56px; }
+  .form-grid { gap: 12px 14px; }
+}
+/* Tablet dikey ve altı */
+@media (max-width: 1180px) {
+  /* Arama tam satır, filtreler ve butonlar altında */
+  .filter-bar .search-box, .filter-bar > .search { flex: 1 0 100%; }
+}
+@media (max-width: 1024px) {
+  .page-head { gap: 12px; }
+  .page-actions { flex-wrap: wrap; }
+  .card { padding: 18px; }
+  .var-row { grid-template-columns: minmax(160px, 0.8fr) minmax(0, 1.4fr) auto; }
+}
+@media (max-width: 860px) {
+  .wrap { padding: 18px 16px 44px; padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); }
+  .page-head h1 { font-size: 22px; }
+  .page-actions { width: 100%; }
+  .page-actions > .btn-primary, .page-actions > .btn-secondary { flex: 1 1 auto; }
+  .sec-head { flex-direction: column; align-items: stretch; }
+  .sec-head .page-actions { justify-content: flex-start; }
+  .card-head { align-items: flex-start; }
+  .rv-tab { padding: 8px 14px; font-size: 13.5px; }
+  .theme-picker { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .sidebar:not(.open) { box-shadow: none; }
+}
+@media (max-width: 640px) {
+  .card { padding: 16px; border-radius: 16px; }
+  .card-head { flex-direction: column; align-items: stretch; }
+  .card-actions { width: 100%; }
+  .card-actions > .btn-primary, .card-actions > .btn-secondary { flex: 1 1 auto; }
+  .filter-bar > .filter-select, .filter-bar > .btn-secondary { flex: 1 1 calc(50% - 5px); }
+  .dt-actions { flex-wrap: wrap; justify-content: flex-start; }
+  .stat-card-val, .stat-value { font-size: 24px; }
+  .modal-head, .drawer-head { padding: 18px 18px 4px; }
+  .modal-body { padding: 12px 18px 4px; }
+  .modal-foot, .drawer-foot { padding: 16px 18px calc(18px + env(safe-area-inset-bottom)); }
+  .modal-foot > button { flex: 1 1 auto; }
+  .st-subtabs { display: flex; }
+  .var-row { grid-template-columns: 1fr; gap: 6px; }
+  .legal-head .grow { flex: 1 0 100%; }
+  .legal-head .legal-ver { flex: 1 1 auto; width: auto; }
+  .legal-meta { align-items: flex-start; }
+  /* Mobil tablo = kart listesi (yukarıdaki 640px kuralı); masaüstü dolgusunu geri al */
+  .table-wrap, .card .table-wrap { border-radius: 0; }
+  .dtable tbody td, .dtable.compact tbody td { padding: 7px 0; }
+  .dtable tbody td.dt-actions-cell { padding-top: 10px; text-align: left; }
+  .dtable tbody td.dt-id { width: 100%; }
+  .dtable td.dt-primary { min-width: 0; }
+  .dtable td.dt-primary .dt-sub { overflow-wrap: anywhere; }
+  table.dtable { min-width: 0; }
+}
+@media (max-width: 480px) {
+  .wrap { padding: 14px 12px 40px; padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)); }
+  .page-head h1 { font-size: 21px; }
+  .sub-fieldset { padding: 14px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }

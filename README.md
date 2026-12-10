@@ -127,7 +127,8 @@ Elle yayın: `npx wrangler login`, ardından `npm run deploy`. Yerelde Cloudflar
 - Sitenin güvenlik ve önbellek başlıkları `public/_headers` dosyasındadır (HSTS, CSP, X-Frame-Options, Permissions-Policy, nosniff, Referrer-Policy).
 - `/serenity-p` istekleri `worker/index.js` kodundan geçer: bilinmeyen panel adresleri panelin `index.html`'ine düşer, panele kendi güvenlik başlıkları (Supabase bağlantısına izin veren CSP, `X-Robots-Tag: noindex`) eklenir.
 - Bulunamayan site adreslerinde `404.html` gösterilir.
-- Görseller (R2, `worker/media.js`): panel `POST /serenity-p/api/media?module=…&id=…` ile yükler (oturum token'ı + `has_panel_perm(modül, düzenleme)` yetkisi, en çok 5 MB, yalnız JPG/PNG/WebP, tür dosyanın baytlarından doğrulanır). Herkes `https://serenitycafetr.com/media/<modül>/<dosya>` adresinden okur (1 yıl önbellek). Eski Supabase Storage (`public-media`) görselleri çalışmaya devam eder.
+- Görseller (R2, `worker/media.js`): panel `POST /serenity-p/api/media?module=…&id=…` ile yükler (oturum token'ı + `has_panel_perm(modül, düzenleme)` yetkisi; panel görseli ≤1280px WebP'ye ~280 KB hedefle sıkıştırır, sunucu sınırı 2 MB, yalnız JPG/PNG/WebP, tür dosyanın baytlarından doğrulanır). Herkes `https://serenitycafetr.com/media/<modül>/<dosya>` adresinden okur (1 yıl önbellek). Eski Supabase Storage (`public-media`) görselleri çalışmaya devam eder.
+- R2 bakımı (`worker/media-gc.js`): Supabase her ayın 1'i veritabanında geçen görsel listesini `POST /serenity-p/api/media/gc`'ye gönderir (başlık `x-gc-secret` = Worker sırrı **`MEDIA_GC_SECRET`**, Settings → Variables and Secrets). Kullanılmayan görsel ~2 ay sonra silinir; ayrıntı: mobil projede `docs/SUPABASE_SETUP.md` → "Görsel bakımı".
 
 ## Dosya yapısı
 
@@ -136,6 +137,7 @@ site.config.mjs            işletme, şirket, uygulama ve menü bilgileri (tek k
 wrangler.jsonc             Cloudflare Worker ayarları
 worker/index.js            panel (/serenity-p) yönlendirmesi ve başlıkları
 worker/media.js            görsel yükleme/sunma (Cloudflare R2)
+worker/media-gc.js         R2 bakımı: kullanılmayan görselleri temizler (Supabase cron, ayda bir)
 public/_headers            sitenin güvenlik ve önbellek başlıkları
 scripts/legal.mjs          yasal metin yükleyici (site + mobil seed)
 scripts/markdown.mjs       bağımlılıksız Markdown → HTML

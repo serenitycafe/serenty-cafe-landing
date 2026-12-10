@@ -141,7 +141,7 @@ export default function CrudSection({
                       {c.label}
                     </th>
                   ))}
-                  <th className="actions-th" aria-label="İşlemler" />
+                  <th className="actions-th">İşlemler</th>
                 </tr>
               </thead>
               <tbody>

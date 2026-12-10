@@ -77,16 +77,6 @@ export default function Customers({ mode = "users" }) {
             ? "Huzur Kartı sahipleri, en çok kahve içenden başlayarak. Satıra tıklayınca yaprak geçmişi, kuponlar ve düzeltme işlemleri açılır."
             : "Uygulamaya kayıtlı tüm hesaplar. Ad, e-posta, telefon ya da 6 haneli üye numarasıyla ara; satıra tıklayınca hesap ayrıntıları açılır."
         }
-        actions={
-          <>
-            <button type="button" className="btn-secondary" onClick={exportCsv} disabled={!rows.length}>
-              <Download size={15} aria-hidden="true" /> Bu sayfayı CSV indir
-            </button>
-            <button type="button" className="btn-secondary" onClick={() => q.reload()} disabled={q.loading}>
-              <RefreshCw size={15} className={q.loading ? "spin" : ""} aria-hidden="true" /> Yenile
-            </button>
-          </>
-        }
       />
 
       <div className="filter-bar">
@@ -108,6 +98,12 @@ export default function Customers({ mode = "users" }) {
             </option>
           ))}
         </select>
+        <button type="button" className="btn-secondary" onClick={exportCsv} disabled={!rows.length}>
+          <Download size={15} aria-hidden="true" /> CSV indir
+        </button>
+        <button type="button" className="btn-secondary icon-only" onClick={() => q.reload()} disabled={q.loading} aria-label="Yenile" title="Yenile">
+          <RefreshCw size={15} className={q.loading ? "spin" : ""} aria-hidden="true" />
+        </button>
       </div>
       <div className="result-meta">{q.loading ? "Yükleniyor…" : `${fmt(total)} kişi`}</div>
       <ErrorBox error={q.error} onRetry={q.reload} />
@@ -117,6 +113,7 @@ export default function Customers({ mode = "users" }) {
           <table className="dtable">
             <thead>
               <tr>
+                <th>Üye no</th>
                 <th>Müşteri</th>
                 <th>Seviye</th>
                 <th className="num">Yaprak</th>
@@ -124,13 +121,14 @@ export default function Customers({ mode = "users" }) {
                 <th className="num">Toplam kahve</th>
                 <th>Son alışveriş</th>
                 <th>Durum</th>
+                <th className="actions-th">İşlemler</th>
               </tr>
             </thead>
             <tbody>
               {q.loading && !q.data ? (
                 Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="skeleton">
-                    {Array.from({ length: 7 }).map((__, j) => (
+                    {Array.from({ length: 9 }).map((__, j) => (
                       <td key={j}>
                         <div className="skel-bar" />
                       </td>
@@ -139,20 +137,19 @@ export default function Customers({ mode = "users" }) {
                 ))
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="dt-empty">
+                  <td colSpan={9} className="dt-empty">
                     Sonuç yok.
                   </td>
                 </tr>
               ) : (
                 rows.map((r) => (
                   <tr key={r.id} className={"clickable" + (r.is_active ? "" : " inactive")} onClick={() => setOpenId(r.id)}>
+                    <td className="dt-id mono" data-label="Üye no">{r.member_code}</td>
                     <td className="dt-primary">
                       <button type="button" className="link-btn dt-name" onClick={(e) => { e.stopPropagation(); setOpenId(r.id); }}>
                         {fullName(r)}
                       </button>
-                      <div className="dt-sub">
-                        {r.member_code} · {r.email || r.phone || "—"}
-                      </div>
+                      <div className="dt-sub">{[r.email, r.phone].filter(Boolean).join(" • ") || "—"}</div>
                     </td>
                     <td data-label="Seviye">
                       <TierBadge tierId={r.tier} tiers={tiers} />
@@ -168,6 +165,13 @@ export default function Customers({ mode = "users" }) {
                         {r.is_active && r.role === "customer" && <Pill cls="neutral">Aktif</Pill>}
                         {r.marketing_consent_at && <Pill cls="ok" title="Pazarlama (ticari ileti) izni var">İzinli</Pill>}
                       </span>
+                    </td>
+                    <td className="dt-actions-cell">
+                      <div className="dt-actions">
+                        <button type="button" className="mini-btn" onClick={(e) => { e.stopPropagation(); setOpenId(r.id); }}>
+                          <SlidersHorizontal size={13} aria-hidden="true" /> Yönet
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
