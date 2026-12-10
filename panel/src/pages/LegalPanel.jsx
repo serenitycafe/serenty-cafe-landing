@@ -9,6 +9,9 @@ import SettingsForm from "../components/SettingsForm.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { Empty, ErrorBox, Field, Loading, Modal, PageHead, Pill, Switch, useConfirm } from "../components/ui.jsx";
 
+/** public.legal_fill() ile aynı liste. */
+const PLACEHOLDERS = ["company.legalName", "company.address", "company.email", "company.phone", "company.taxOffice", "company.taxNumber", "siteUrl", "app.name"];
+
 export default function LegalPanel() {
   const canEdit = useCan("legal", true);
   const toast = useToast();
@@ -83,8 +86,14 @@ export default function LegalPanel() {
       <div className="note-box" role="note">
         <Info size={16} aria-hidden="true" />
         <span>
-          Bu metinlerin asıl (kanonik) kopyaları <b>serentycafe-landing</b> web sitesinde yayımlanır; burada yaptığın değişikliği web sitesine de taşı. Koşullarda
-          esaslı bir değişiklik yaptıysan aşağıdaki <b>legal.terms_version</b> değerini artır: uygulama, kullanıcılardan yeniden onay ister.
+          Burada yayımlanan metin yaklaşık 1 dakika içinde hem uygulamada hem web sitesinde görünür. Şirket bilgilerini elle yazma; şu yer tutucuları kullan,
+          <b>İçerik → Şirket bilgileri</b> sayfasındaki değerlerle doldurulur: {PLACEHOLDERS.map((p, i) => (
+            <span key={p}>
+              {i ? ", " : ""}
+              <code>{`{{${p}}}`}</code>
+            </span>
+          ))}
+          . Koşullarda esaslı bir değişiklik yaptıysan aşağıdaki <b>legal.terms_version</b> değerini artır: uygulama, kullanıcılardan yeniden onay ister.
         </span>
       </div>
       <ErrorBox error={crud.error} onRetry={crud.reload} />
@@ -121,7 +130,7 @@ export default function LegalPanel() {
               </div>
               <MarkdownEditor value={draft.body_md} onChange={(v) => setDraft({ ...draft, body_md: v })} readOnly={!canEdit} placeholder="# Başlık\n\nMetin…" />
               <div className="legal-foot">
-                <Switch label="Uygulamada göster" checked={draft.is_active} disabled={!canEdit} onChange={(v) => setDraft({ ...draft, is_active: v })} />
+                <Switch label="Uygulamada ve sitede göster" checked={draft.is_active} disabled={!canEdit} onChange={(v) => setDraft({ ...draft, is_active: v })} />
                 {canEdit && (
                   <button type="button" className="btn-primary" onClick={save} disabled={busy || !dirty}>
                     <Save size={15} aria-hidden="true" /> {busy ? "Kaydediliyor…" : textChanged ? "Yeni sürümü yayımla" : "Kaydet"}

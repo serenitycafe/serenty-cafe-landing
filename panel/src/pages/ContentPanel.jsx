@@ -97,7 +97,7 @@ const INFO_FIELDS = [
   ["phoneTel", "Telefon bağlantısı", 40, "tel:+905517063131"],
   ["region", "Bölge", 80, "Harbiye, Defne / Hatay"],
   ["address", "Adres", 200],
-  ["mapsUrl", "Harita bağlantısı", 300, "https://maps.google.com/?q=…"],
+  ["mapsUrl", "Harita bağlantısı", 300, "https://maps.app.goo.gl/…"],
   ["instagram", "Instagram kullanıcı adı", 60],
   ["instagramUrl", "Instagram bağlantısı", 300, "https://www.instagram.com/…"],
 ];
@@ -148,6 +148,49 @@ function BusinessInfoEditor({ value, onChange, disabled }) {
   );
 }
 
+/* ---------- Şirket bilgileri (company.info) ---------- */
+
+const COMPANY_FIELDS = [
+  ["legalName", "Ticari unvan / ad soyad", 160, "Vergi levhasındaki tam ad (şahıs işletmesi: Ad Soyad)"],
+  ["tradeName", "İşletme adı", 80, "Serenity Cafe"],
+  ["address", "Açık adres", 240, "Tebligata elverişli adres"],
+  ["taxOffice", "Vergi dairesi", 80, "Antakya"],
+  ["taxNumber", "Vergi / T.C. kimlik numarası", 11, "10 veya 11 hane"],
+  ["email", "E-posta", 120, "KVKK ve hesap silme talepleri bu adrese gelir"],
+  ["phone", "Telefon", 30, "0551 706 31 31"],
+];
+
+export function validateCompanyInfo(v) {
+  if (!v || typeof v !== "object") return "Şirket bilgileri boş olamaz.";
+  if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) return "E-posta adresi geçerli değil.";
+  if (v.taxNumber && !/^[0-9]{10,11}$/.test(v.taxNumber)) return "Vergi numarası 10, T.C. kimlik numarası 11 haneli olmalı.";
+  return null;
+}
+
+function CompanyInfoEditor({ value, onChange, disabled }) {
+  const v = value && typeof value === "object" ? value : {};
+  const set = (patch) => onChange({ ...v, ...patch });
+  return (
+    <div className="sub-fieldset">
+      <div className="form-grid">
+        {COMPANY_FIELDS.map(([k, label, max, ph]) => (
+          <Field key={k} label={label} id={`co-${k}`} className={k === "address" || k === "legalName" ? "span-2" : ""}>
+            <input
+              id={`co-${k}`}
+              value={v[k] || ""}
+              maxLength={max}
+              placeholder={ph}
+              disabled={disabled}
+              inputMode={k === "taxNumber" ? "numeric" : k === "email" ? "email" : undefined}
+              onChange={(e) => set({ [k]: k === "taxNumber" ? e.target.value.replace(/\D/g, "") : e.target.value })}
+            />
+          </Field>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /* ---------- Sayfa ---------- */
 
 export default function ContentPanel() {
@@ -159,7 +202,7 @@ export default function ContentPanel() {
 
   return (
     <div className="wrap wide">
-      <PageHead icon={Newspaper} title="İçerik" sub="Journal yazıları, ana sayfadaki hikâyeler ve işletme bilgileri." />
+      <PageHead icon={Newspaper} title="İçerik" sub="Journal yazıları, ana sayfadaki hikâyeler, işletme ve şirket bilgileri." />
       <Tabs
         value={tab}
         onChange={setTab}
@@ -167,6 +210,7 @@ export default function ContentPanel() {
           { key: "posts", label: `Journal (${posts.rows.length})` },
           { key: "stories", label: `Hikâyeler (${stories.rows.length})` },
           { key: "business", label: "İşletme bilgileri" },
+          { key: "company", label: "Şirket bilgileri" },
         ]}
       />
 
@@ -375,7 +419,7 @@ export default function ContentPanel() {
       {tab === "business" && (
         <SettingsForm
           title="İşletme bilgileri"
-          sub="Uygulamanın ana sayfası, profil ve iletişim ekranlarında görünür."
+          sub="Uygulamanın ana sayfası, profil ve iletişim ekranlarında ve web sitesinde (adres, telefon, saatler, harita) görünür. Siteye ~1 dakikada yansır."
           fields={[
             {
               key: "business.info",
@@ -383,6 +427,22 @@ export default function ContentPanel() {
               wide: true,
               validate: validateBusinessInfo,
               render: (v, set, { disabled }) => <BusinessInfoEditor value={v} onChange={set} disabled={disabled} />,
+            },
+          ]}
+        />
+      )}
+
+      {tab === "company" && (
+        <SettingsForm
+          title="Şirket bilgileri"
+          sub="Veri sorumlusu kimliği: web sitesinin alt bilgisi, İletişim sayfası ve tüm yasal metinler (uygulamadakiler dahil) bu bilgilerle doldurulur. Boş alanlar sitede “[… girilecek]” olarak görünür. Değişiklik ~1 dakikada yansır."
+          fields={[
+            {
+              key: "company.info",
+              label: "Şirket bilgileri",
+              wide: true,
+              validate: validateCompanyInfo,
+              render: (v, set, { disabled }) => <CompanyInfoEditor value={v} onChange={set} disabled={disabled} />,
             },
           ]}
         />

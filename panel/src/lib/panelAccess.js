@@ -104,7 +104,7 @@ export function settingModule(key) {
   if (/^(loyalty|referral|gift)\./.test(key)) return "loyalty";
   if (key.startsWith("wheel.")) return "wheel";
   if (key.startsWith("games.")) return "games";
-  if (/^(home|business)\./.test(key)) return "content";
+  if (/^(home|business|company)\./.test(key)) return "content";
   if (key.startsWith("legal.")) return "legal";
   return "settings";
 }
