@@ -301,8 +301,8 @@ function segmentFromRow(target, seg = {}) {
 }
 
 // Form → sunucuya giden kanonik payload (notification_compose doğrular).
-// Ödül ürünü yer tutucuları ({urun}, {Urun.acc} …) gönderim/plan anında o anki
-// ürünle doldurulur — push metni sunucu tarafında ayrıca işlenmeden doğru çıkar.
+// Ödül ürünü yer tutucuları ({urun}, {Urun.acc} …) yazıldığı gibi saklanır; sunucu
+// (notifications_fill_item tetikleyicisi) gönderimde loyalty_item_fill ile doldurur.
 // https hedefi (Web sayfası) link_url'e ayrılır; push'a dokununca Bildirimler açılır.
 function payloadFromForm(form) {
   const { target, segment } = buildSegment(form);
@@ -310,9 +310,9 @@ function payloadFromForm(form) {
   const isWeb = /^https:\/\//i.test(url);
   return {
     type: form.type,
-    title: itemText(form.title.trim()),
-    subtitle: itemText(form.subtitle.trim()) || undefined,
-    message: itemText(form.message.trim()),
+    title: form.title.trim(),
+    subtitle: form.subtitle.trim() || undefined,
+    message: form.message.trim(),
     image: form.image || undefined,
     launchUrl: !isWeb && url ? url : undefined,
     linkUrl: isWeb ? url : undefined,

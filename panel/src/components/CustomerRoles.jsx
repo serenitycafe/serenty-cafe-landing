@@ -54,7 +54,7 @@ export function useCustomerRoles(tiers) {
   // Seçenek listesi. Tablo rozeti, rol editörü ve modal bunu kullanır.
   const tierOptions = useMemo(
     () => [
-      { key: "", label: itemText("Otomatik ({urun.dat} göre)"), emoji: "⚙️" },
+      { key: "", get label() { return itemText("Otomatik ({urun.dat} göre)"); }, emoji: "⚙️" },
       ...(tiers || [])
         .filter((t) => t.is_active !== false)
         .map((t) => ({

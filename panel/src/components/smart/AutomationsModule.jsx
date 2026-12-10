@@ -120,15 +120,8 @@ const rewardLabel = (s) =>
 const SAMPLE = { ad: "Ayşe", damga: "4", kalan: "1", bedava: "1", gun: "6" };
 const SAMPLE_EN = { ...SAMPLE };
 const fill = (t, lang) => itemText(String(t || "").replace(/\{(ad|damga|kalan|bedava|gun)\}/g, (_, k) => (lang === "en" ? SAMPLE_EN : SAMPLE)[k]));
-// Ödül ürünü yer tutucuları ({urun}, {urun.poss2} …) kayıt / test anında o anki ürünle
-// doldurulur; {ad}, {damga}, {kalan}, {bedava} sunucuda (automation_tick) doldurulmaya devam eder.
-const bakeItem = (s) => ({
-  ...s,
-  title: itemText(s.title || ""),
-  body: itemText(s.body || ""),
-  ...(s.title_en != null ? { title_en: itemText(s.title_en) } : {}),
-  ...(s.body_en != null ? { body_en: itemText(s.body_en) } : {}),
-});
+// Ödül ürünü yer tutucuları ({urun} …) yazıldığı gibi saklanır; sunucu gönderimde
+// (notifications_fill_item) doldurur. Önizleme fill() ile doldurulur.
 
 function delayParts(h) {
   const d = Math.floor((h || 0) / 24);
@@ -254,7 +247,7 @@ function FlowEditor({ initial, onClose, onSaved, onFocusStep, onChange }) {
 
   const save = async (activate) => {
     setBusy(true);
-    const payload = { ...f, steps: (f.steps || []).map(bakeItem), is_active: activate ?? f.is_active };
+    const payload = { ...f, is_active: activate ?? f.is_active };
     const { data, error } = await supabase.rpc("automation_flow_save", { p: payload });
     setBusy(false);
     if (error) return toast.error(error.message);
@@ -269,7 +262,7 @@ function FlowEditor({ initial, onClose, onSaved, onFocusStep, onChange }) {
     onSaved(null);
   };
   const test = async (s) => {
-    const { data, error } = await supabase.rpc("automation_test_send", { p_step: bakeItem(s) });
+    const { data, error } = await supabase.rpc("automation_test_send", { p_step: s });
     if (error) return toast.error(error.message);
     toast.success(data?.devices ? `Test gönderildi: “${data.title}”` : "Test kaydedildi ama bu hesapta kayıtlı cihaz yok");
   };
@@ -494,7 +487,7 @@ export default function AutomationsModule({ setting, states, onStateChange }) {
     setView("edit");
   };
   const toggle = async (f, on) => {
-    const { error } = await supabase.rpc("automation_flow_save", { p: { ...f, steps: (f.steps || []).map(bakeItem), is_active: on } });
+    const { error } = await supabase.rpc("automation_flow_save", { p: { ...f, is_active: on } });
     if (error) return toast.error(error.message);
     toast.success(on ? `“${f.name}” başladı` : `“${f.name}” durduruldu`);
     load();

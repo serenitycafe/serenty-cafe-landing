@@ -127,8 +127,7 @@ export function CampaignEditor({ campaign, catalog, onClose, onChanged }) {
           reward_type: c.reward_type,
           reward_amount: Number(c.reward_amount),
           reward_valid_days: Number(c.reward_valid_days),
-          // Ödül ürünü yer tutucuları ({urun} …) kayıt anında o anki ürünle doldurulur.
-          variants: c.variants.map((v) => ({ ...v, title: itemText(v.title || ""), message: itemText(v.message || "") })),
+          variants: c.variants,
           chosen_variant: c.chosen_variant,
           ab_test: c.ab_test,
           holdout_pct: Number(c.holdout_pct),

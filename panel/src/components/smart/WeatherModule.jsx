@@ -399,12 +399,10 @@ function CampaignEditor({ draft, setDraft, via, onCancel, onSaved }) {
     if ((rt === "notify" || c.push_enabled) && !c.push_title?.trim()) return toast.error("Bildirim başlığı yaz");
     const row = {};
     for (const k of FIELDS) row[k] = c[k] === "" ? null : c[k];
-    // Ödül ürünü yer tutucuları ({urun} …) kayıt anında o anki ürünle doldurulur.
-    for (const k of ["title", "subtitle", "title_en", "subtitle_en", "push_title", "push_body", "push_title_en", "push_body_en"]) {
-      if (typeof row[k] === "string") row[k] = itemText(row[k]);
-    }
+    // Metinlerdeki {urun} … yazıldığı gibi saklanır (sunucu gönderimde doldurur);
+    // yalnız panel içi liste adı o anki ürünle yazılır.
     row.name = itemText(c.name || c.title).trim().slice(0, 80);
-    row.title = itemText(c.title.trim());
+    row.title = c.title.trim();
     row.source = c.source || "manual";
     if (rt === "notify") row.push_enabled = true;
     if (c.is_active) row.needs_review = false;

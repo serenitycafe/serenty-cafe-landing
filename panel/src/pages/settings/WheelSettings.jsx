@@ -6,6 +6,7 @@ import { dayEndIso, dayStartIso, fmt, fmtDateTime, fmtPct, ID_RE, resolveId, tod
 import { WHEEL_TONES } from "../../lib/constants";
 import { useToast } from "../../components/Toast.jsx";
 import { LoadState, ReadOnlyNote, SaveButton, ToggleRow, useSettingsForm } from "./shared.jsx";
+import { itemText } from "../../lib/loyaltyItem";
 
 // Ayarlar → Oyun & Çark → Günün Çarkı (Serenity ek modülü: wheel).
 // wheel_prizes (dilimler), wheel.* ayarları, admin_wheel_overview raporu.
@@ -469,7 +470,7 @@ function PrizeModal({ prize, rows, onClose, onSave }) {
             </div>
             <div className="field st-span-2">
               <label htmlFor="wp-title">Kupon başlığı ({d.title.length}/80)</label>
-              <input id="wp-title" value={d.title} maxLength={80} placeholder="Bir sonraki kahvende %20 indirim" onChange={(e) => set({ title: e.target.value })} />
+              <input id="wp-title" value={d.title} maxLength={80} placeholder={itemText("Bir sonraki {urun.loc} %20 indirim")} onChange={(e) => set({ title: e.target.value })} />
             </div>
             <div className="field st-span-2">
               <label htmlFor="wp-detail">Açıklama ({d.detail.length}/160)</label>
