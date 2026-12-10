@@ -6,6 +6,11 @@ import { downloadCsv } from "../lib/format";
 import { eventKind } from "../lib/constants";
 import { useToast } from "../components/Toast.jsx";
 import DateRangePicker from "../components/DateRangePicker.jsx";
+import StaffInsights, { useStaffAnalytics } from "../components/StaffInsights.jsx";
+import AiCampaigns from "../components/AiCampaigns.jsx";
+import GameInsights from "../components/GameInsights.jsx";
+import AcquisitionInsights from "../components/AcquisitionInsights.jsx";
+import { useFalStats } from "../lib/useFalStats";
 import "../styles/AnalyticsPanel.css";
 
 // =============================================================================
@@ -306,6 +311,8 @@ export default function AnalyticsPanel() {
   // eski veri yeni aralığın sütunlarına dökülmesin); seçici anında güncellenir.
   const selected = resolveRange(sel);
   const period = data?.range || selected;
+  // Personel başına işlem (analytics_staff) — yüklenen dönemle aynı aralık.
+  const staffStats = useStaffAnalytics(canAnalytics ? data?.range || null : null);
   const selKey = JSON.stringify(sel);
 
   // Dönemler arasında hızlı geçişte geç dönen eski istek yenisini ezmesin.
@@ -425,6 +432,7 @@ export default function AnalyticsPanel() {
   }, [data]);
 
   const s = data?.s || {};
+  const fal = useFalStats(data?.range, canAnalytics);
   const p = data?.p;
   const today = dash?.today || {};
   const totals = dash?.totals || {};
@@ -446,6 +454,7 @@ export default function AnalyticsPanel() {
 
   const usage = [
     { icon: "🎮", label: "Oyun oynayan", value: s.game_players, prev: p?.game_players, unit: "kişi" },
+    { icon: "🔮", label: "Fal baktıran", value: fal.cur?.fal_readers, prev: fal.prev?.fal_readers, unit: "kişi" },
     { icon: "🎡", label: "Çark çevirme", value: s.spins, prev: p?.spins, unit: "kez" },
     { icon: "🎟️", label: "Kullanılan kupon", value: s.coupons_used, prev: p?.coupons_used, unit: "kupon" },
     { icon: "🎁", label: "Kahve hediyesi", value: s.gifts, prev: p?.gifts, unit: "kahve" },
@@ -714,6 +723,14 @@ export default function AnalyticsPanel() {
             )}
           </div>
 
+          {/* Personel — kim kaç QR okuttu, kaç yeni müşteri kazandırdı */}
+          <StaffInsights
+            data={staffStats.data}
+            prev={staffStats.prev}
+            loading={loading || staffStats.loading}
+            periodVs={period.vs}
+          />
+
           {/* 3) İki liste yan yana */}
           <div className="an-two">
             <div className="analytics-block">
@@ -756,6 +773,9 @@ export default function AnalyticsPanel() {
               )}
             </div>
           </div>
+
+          {/* Kayıtlar — iOS / Android, dönem + tüm zamanlar (components/AcquisitionInsights.jsx) */}
+          <AcquisitionInsights period={data?.range} loading={loading} minCols={bars.length || 1} />
 
           {/* 4) Yoğun saatler + seviye dağılımı */}
           <div className="an-two an-gap">
@@ -880,6 +900,7 @@ export default function AnalyticsPanel() {
                 ))}
               </div>
             )}
+            <GameInsights range={data?.range} loading={loading} />
           </div>
 
           {/* 6) Günün Çarkı — dilim başına kazanılan / kullanılan kupon */}
@@ -936,6 +957,9 @@ export default function AnalyticsPanel() {
               </div>
             )}
           </div>
+
+          {/* AI analiz + yönetici onaylı kampanyalar (components/AiCampaigns.jsx) */}
+          <AiCampaigns />
         </>
       )}
 

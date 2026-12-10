@@ -14,6 +14,7 @@ export const EVENT_KINDS = {
   coupon_used: { label: "Kupon kullandı", icon: "🏷️" },
   admin_adjust: { label: "Panel düzeltmesi", icon: "🛠️" },
   welcome: { label: "Hoş geldin", icon: "👋" },
+  birthday: { label: "Doğum günü pastası", icon: "🎂" },
 };
 export const eventKind = (k) => EVENT_KINDS[k] || { label: k || "—", icon: "•" };
 

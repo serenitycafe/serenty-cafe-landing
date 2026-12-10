@@ -1,0 +1,12 @@
+/* =============================================================================
+   MÜŞTERİ ROLLERİ (Koordinat "Roller" + "Rol" kolonu) — components/CustomerRoles.jsx
+   Serenity'de işlem hücresinde Koordinat'tan bir buton fazla (🎟️ Kupon). Tek satır
+   kuralı korunurken 1440 px'te taşmasın diye Müşteri kolonu biraz daraltılır.
+   ============================================================================= */
+@media (min-width: 641px) {
+  .users-table td.dt-primary { max-width: 200px; }
+  .users-table .mini-btn { padding: 5px 7px; }
+  /* Rol hücresi: rol + seviye + öğrenci rozetleri alt alta, sola yaslı */
+  .users-table td[data-label="Rol"] .tier-badge,
+  .users-table td[data-label="Rol"] .role-badge { margin: 2px 4px 2px 0; }
+}
