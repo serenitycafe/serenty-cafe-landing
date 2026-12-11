@@ -27,3 +27,11 @@
 .notif-seg-flags { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .notif-seg-flags label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); cursor: pointer; }
 .notif-seg-flags input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+/* Push altyapısı: Firebase (Android) / Apple (iOS) durum çipleri */
+.notif-infra { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.notif-infra-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; color: var(--ink); background: var(--surface-2, rgba(0, 0, 0, 0.04)); border: 1px solid var(--line, rgba(0, 0, 0, 0.08)); }
+.notif-infra-chip b { font-weight: 600; }
+.notif-infra-chip.is-ok { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.notif-infra-chip.is-warn { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.notif-infra-chip.is-muted { opacity: 0.75; }

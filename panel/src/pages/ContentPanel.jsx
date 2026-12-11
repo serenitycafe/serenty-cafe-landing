@@ -8,7 +8,6 @@ import { imageSrc } from "../lib/images";
 import { slugify } from "../lib/format";
 import { PRODUCT_ARTS } from "../lib/constants";
 import { useToast } from "../components/Toast.jsx";
-import AppImagePicker from "../components/AppImagePickerSerenity.jsx";
 import { fromLocalInput, toLocalInput, ScheduleFields, ScheduleBadge } from "../components/smart/ContentExtras.jsx";
 import { useLoyaltyConfig } from "../lib/useStampGoal";
 import BlogPanel from "./BlogPanel.jsx";
@@ -403,7 +402,8 @@ const NEW_FILTER = Symbol("new");
 const JOURNAL_TAB = "journal";
 const TABS = LIST_KEYS.flatMap((k) => {
   const t = { key: k, label: SECTIONS[k].label, mod: SECTIONS[k].mod };
-  return k === "campaigns" ? [t, { key: JOURNAL_TAB, label: "Serenity Journal", mod: "content" }] : [t];
+  // Serenity Journal ("Kahve notları") uygulama anasayfasından kaldırıldı: sekmesi de yok.
+  return [t];
 }).concat({ key: HIW_TAB, label: "Nasıl Çalışır", mod: "content" });
 // Ürünler sekmesinin alt bölümleri (Serenity'ye özel: kategori yönetimi ve
 // "Denediniz mi?" önerileri). Üst sırada tek "Ürünler" sekmesi görünür; alt
@@ -997,7 +997,7 @@ export default function ContentPanel() {
         <div>
           <h1>Anasayfa İçeriği</h1>
           <p className="page-sub">
-            Uygulama anasayfasındaki fırsatlar, kampanyalar, Journal yazıları, hikâyeler, ürünler ve duyurular.
+            Uygulama anasayfasındaki fırsatlar, kampanyalar, hikâyeler, ürünler ve duyurular.
             Düzenlemek için bir karta tıkla; değişiklikler kaydedince yayınlanır.
           </p>
         </div>
@@ -1492,14 +1492,9 @@ function Editor({ section, it, readOnly, uploading, lists, tiers, postOptions, o
       onClear={() => onPatchMany({ image_url: null, image_key: null })}
     />
   );
-  const presets = (
-    <AppImagePicker
-      value={it.image_url ? null : it.image_key}
-      groups={sec.imageGroups}
-      disabled={readOnly}
-      onPick={(k) => onPatchMany({ image_key: k, image_url: null })}
-    />
-  );
+  // Görseller yalnız R2'ye yüklenir (ImagePicker → /serenity-p/api/media); uygulamaya gömülü hazır
+  // görsel seçimi kaldırıldı. image_key eski kayıtlarda çevrimdışı yedek olarak kalır.
+  const presets = null;
   const dates = (
     <div className="sm-grid-2">
       <Field label="Başlangıç" hint="Boş = hemen">

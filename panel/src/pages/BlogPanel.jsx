@@ -6,7 +6,6 @@ import { errText } from "../lib/api";
 import { imageSrc } from "../lib/images";
 import { slugify } from "../lib/format";
 import { useToast } from "../components/Toast.jsx";
-import AppImagePicker from "../components/AppImagePickerSerenity.jsx";
 import { fromLocalInput, toLocalInput } from "../components/smart/ContentExtras.jsx";
 import "../styles/ContentPanel.css";
 
@@ -1193,15 +1192,6 @@ function Editor({
                         onChange={(e) => onPatch("author_role", e.target.value)}
                       />
                     </label>
-                  </div>
-                  <div className="bl-f">
-                    <span>Kapak yerine hazır görsel</span>
-                    <AppImagePicker
-                      value={post.image_url ? null : post.image_key}
-                      groups={["Journal"]}
-                      disabled={!canEdit}
-                      onPick={(k) => setEditing((e) => ({ ...e, image_key: k, image_url: "" }))}
-                    />
                   </div>
                   <label className="bl-toggle">
                     <input

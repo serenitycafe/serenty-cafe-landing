@@ -47,7 +47,8 @@ const EXTRA = {
   announcements: { ic: "📣", label: "Duyuru satırı", short: "Duyuru" },
 };
 const kindOf = (k) => KINDS[k] || EXTRA[k] || { ic: "•", label: k, short: k };
-const ADDABLE = ["notification", "splash", "carousel", "posters", "blog"];
+// "blog" (Journal yazısı) uygulamadan kaldırıldı: yeni etkinlik olarak eklenemez; eski kayıtlar listede görünür.
+const ADDABLE = ["notification", "splash", "carousel", "posters"];
 
 const REPEATS = [
   ["none", "Tek sefer"],

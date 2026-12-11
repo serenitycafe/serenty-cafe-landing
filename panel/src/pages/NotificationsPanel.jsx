@@ -391,6 +391,42 @@ function segDefaults(key) {
   return d;
 }
 
+// Push altyapısı (Koordinat ile aynı): tüm bildirimler Expo Push Service'ten gider —
+// Android'de Firebase Cloud Messaging (FCM v1), iOS'ta Apple (APNs) üzerinden teslim edilir.
+// Kimlik bilgileri EAS'ta (eas credentials). Burada kayıtlı cihaz özeti gösterilir.
+function PushInfra() {
+  const [sum, setSum] = useState(null);
+  useEffect(() => {
+    let live = true;
+    supabase.rpc("admin_push_token_summary").then(({ data }) => live && data && setSum(data));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!sum) return null;
+  return (
+    <div className="notif-infra" role="status">
+      <span
+        className={`notif-infra-chip ${sum.reachable ? "is-ok" : ""}`}
+        title="Bildirime izin vermiş, etkin cihaz sayısı. Gönderim Expo Push Service ile yapılır (Android: Firebase Cloud Messaging, iOS: Apple APNs)."
+      >
+        ✓ Ulaşılabilir<b> · {n0(sum.reachable)} cihaz · {n0(sum.users)} üye</b>
+      </span>
+      <span className="notif-infra-chip" title="Android cihazlar — Firebase Cloud Messaging (FCM v1) üzerinden.">
+        Android<b> · {n0(sum.android)}</b>
+      </span>
+      <span className="notif-infra-chip" title="iPhone'lar — Apple Push Notification service (APNs) üzerinden.">
+        iOS<b> · {n0(sum.ios)}</b>
+      </span>
+      {sum.denied ? (
+        <span className="notif-infra-chip is-muted" title="Uygulamayı kurmuş ama bildirim iznini kapatmış cihazlar. Bu cihazlara push gitmez; uygulama içi bildirimleri görürler.">
+          {n0(sum.denied)} izin kapalı
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export default function NotificationsPanel() {
   useLoyaltyItem(); // önizleme + segment etiketleri ödül ürünüyle çizilir
   const toast = useToast();
@@ -1026,6 +1062,7 @@ export default function NotificationsPanel() {
               Toplam <b>{n0(reach.users)}</b> müşteri · {n0(reach.push_reachable)} kişi anlık bildirim alabiliyor
             </p>
           ) : null}
+          <PushInfra />
         </div>
       </div>
 
@@ -1640,7 +1677,7 @@ export default function NotificationsPanel() {
                             ) : null}
                             <span
                               title={
-                                `Expo: ${ps.sent ?? 0}/${ps.devices ?? 0} cihaz kabul edildi` +
+                                `Expo (Android: FCM · iOS: APNs): ${ps.sent ?? 0}/${ps.devices ?? 0} cihaz kabul edildi` +
                                 (ps.failed ? ` · ${ps.failed} başarısız` : "") +
                                 (ps.deactivated ? ` · ${ps.deactivated} geçersiz (uygulama silinmiş)` : "")
                               }

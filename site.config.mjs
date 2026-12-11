@@ -19,13 +19,13 @@ export default {
   // Uygulama bilgileri
   app: {
     name: "Serenity Cafe",
-    iosBundleId: "com.serenitycafe.app",
-    androidPackage: "com.serenitycafe.app",
+    iosBundleId: "com.serentycafe.app",
+    androidPackage: "com.serentycafe.app",
     // Mağaza bağlantıları henüz yok. null iken düğmeler "Yakında" yazar ve
     // /app-download → /uygulama/ yönlenir. Doldurduktan sonra `npm run build` yeterli.
     // Örnek: "https://apps.apple.com/tr/app/serenity-cafe/id1234567890"
     appStoreUrl: null,
-    // Örnek: "https://play.google.com/store/apps/details?id=com.serenitycafe.app"
+    // Örnek: "https://play.google.com/store/apps/details?id=com.serentycafe.app"
     googlePlayUrl: null,
   },
 
