@@ -3762,6 +3762,9 @@ html, body { overflow-x: hidden; }
   border-left: 2px solid var(--line); display: flex; flex-direction: column;
 }
 .bl-reply-list li { padding: 8px 0; border-top: 0 !important; }
+.bl-report-tag { font-size: 11px !important; font-weight: 800; color: #fff !important; background: #b4432f; border-radius: 999px; padding: 2px 8px; }
+.bl-dismiss { font-size: 11px; font-weight: 700; color: var(--dim); background: none; border: 1px solid currentColor; border-radius: 999px; padding: 2px 8px; cursor: pointer; }
+.bl-dismiss:hover { color: var(--white); }
 .bl-reply-tag { font-size: 11px !important; font-weight: 800; color: var(--accent-ink) !important; }
 
 /* ---- Bildirim: hedef kitle ---- */

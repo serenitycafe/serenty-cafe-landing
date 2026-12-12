@@ -488,6 +488,14 @@ export default function BlogPanel({ embedded = false }) {
     // Yalnız açılan yazı değişince (her tuşta değil).
   }, [editing?.id, loadComments]);
 
+  // Şikayeti kapat: yorum kalır, açık şikayetler "dismissed" olur.
+  const dismissReports = async (c) => {
+    const { error } = await supabase.rpc("comment_reports_dismiss", { p_comment: c.id });
+    if (error) return toastRef.current.error(`Şikayet kapatılamadı: ${errText(error)}`);
+    setComments((list) => (list || []).map((x) => (x.id === c.id ? { ...x, reports: 0, report_reasons: [] } : x)));
+    toastRef.current.success("Şikayet kapatıldı");
+  };
+
   const askDeleteComment = (c) => {
     // Ana yorum silinince yanıtları da silinir (DB: on delete cascade).
     const replyIds = c.parent_id ? [] : (comments || []).filter((x) => x.parent_id === c.id).map((x) => x.id);
@@ -658,6 +666,7 @@ export default function BlogPanel({ embedded = false }) {
           onBodyImages={uploadBodyImages}
           comments={comments}
           onDeleteComment={askDeleteComment}
+          onDismissReports={dismissReports}
           calendarOn={calendarOn}
           onPublish={() => save(true)}
           onUnpublish={() => save(false)}
@@ -689,8 +698,17 @@ export default function BlogPanel({ embedded = false }) {
 }
 
 // Panelde tek yorum/yanıt satırı — tam ad (yönetici görür), tarih, metin, sil.
-function CommentItem({ c, reply, canEdit, onDelete }) {
+const REPORT_REASON_TR = {
+  harassment: "hakaret/taciz",
+  hate: "nefret söylemi",
+  sexual: "cinsel/uygunsuz",
+  spam: "spam",
+  other: "diğer",
+};
+
+function CommentItem({ c, reply, canEdit, onDelete, onDismissReports }) {
   const pr = c.profiles || {};
+  const reports = Number(c.reports) || 0;
   const name = `${pr.first_name || ""} ${pr.last_name || ""}`.trim() || pr.email || "İsimsiz";
   return (
     <>
@@ -706,6 +724,19 @@ function CommentItem({ c, reply, canEdit, onDelete }) {
           })}
           {c.edited_at ? " · düzenlendi" : ""}
         </span>
+        {reports > 0 && (
+          <span
+            className="bl-report-tag"
+            title={`Şikayet sebepleri: ${(c.report_reasons || []).map((r) => REPORT_REASON_TR[r] || r).join(", ")}`}
+          >
+            ⚑ {reports} şikayet
+          </span>
+        )}
+        {canEdit && reports > 0 && (
+          <button type="button" className="bl-dismiss" onClick={onDismissReports} title="Yorum kalır, şikayet kapanır">
+            Şikayeti kapat
+          </button>
+        )}
         {canEdit && (
           <button
             type="button"
@@ -833,6 +864,7 @@ function Editor({
   onClose,
   comments,
   onDeleteComment,
+  onDismissReports,
   calendarOn = false,
 }) {
   const [preview, setPreview] = useState(false);
@@ -1268,6 +1300,7 @@ function Editor({
                                 c={c}
                                 canEdit={canEdit}
                                 onDelete={() => onDeleteComment({ ...c, post_id: post.id })}
+                                onDismissReports={() => onDismissReports(c)}
                               />
                               {replies.length > 0 && (
                                 <ul className="bl-reply-list">
@@ -1278,6 +1311,7 @@ function Editor({
                                         reply
                                         canEdit={canEdit}
                                         onDelete={() => onDeleteComment({ ...r, post_id: post.id })}
+                                        onDismissReports={() => onDismissReports(r)}
                                       />
                                     </li>
                                   ))}
